@@ -167,7 +167,7 @@ def attach_ll_total_alias(cls) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Mixed-model random-coefficient summary (shared by MNPKerCP / MORP-flex /
+# Mixed-model random-coefficient summary (shared by MNPMixed / MORPMixed /
 # mixed MDCEV)
 # ---------------------------------------------------------------------------
 

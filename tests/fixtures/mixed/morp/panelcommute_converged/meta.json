@@ -1,5 +1,5 @@
 {
-  "model": "morp_flex",
+  "model": "morp_mixed",
   "kernel": "rectangle-MVNCD (pdfrectn), normal kernel, panel, no rc<->kernel copula",
   "dataset": "0714_UTA_request/panel_commute_dataset_with_exog.csv (87MB, gitignored)",
   "gauss_driver": "gauss_harness/morp_flex/morp_panelcommute_dump.gss",

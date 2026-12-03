@@ -6,8 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- The preferred mixed-model module names are now `mnl_mixed`, `mnp_mixed`, and
+  `morp_mixed`. The original module paths, classes, and post-estimation functions
+  remain available as aliases. See the
+  [mixed-model migration guide](README.md#mixed-model-import-migration) for the
+  current names.
+
 ### Fixed
-- **Mixed MORP (`MORPFlexModel`) with `copula=False` could not estimate its
+- **Mixed MORP (`MORPMixedModel`) with `copula=False` could not estimate its
   correlation parameters.** The rectangle-MVNCD kernel emitted no
   joint-correlation gradient without the copula, and the shared MSL engine then
   dropped the entire `rcor` block from the analytic score, so the
@@ -45,7 +52,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     and the selected local optimum. See the README migration guidance.
 - **MNP defaults to `scaling="sumsq"`.** The squared differenced kernel-error
   scales sum to one, replacing the earlier implicit first-scale-equals-one
-  normalization. `MNPKerCPControl` retains its existing `sumsq` default.
+  normalization. `MNPMixedControl` retains its existing `sumsq` default.
   Use `MNPControl(scaling="first")` for direct comparisons with GAUSS BHATLIB
   coefficients and standard errors. The two identifications represent the
   same probabilities after consistent parameter conversion; reported values
@@ -53,7 +60,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Externally supplied IID GAUSS coefficients require `scaling="first"`, or
   division by `sqrt(J - 1)` for the default `sumsq` convention (`J` alternatives).
   Non-IID external beta/covariance pairs are normalized together. (#71)
-- **Mixed models (MixMNL, MNPKerCP, MORPFlex, MDCEVMixed) stop on GAUSS's
+- **Mixed models (MNLMixed, MNPMixed, MORPMixed, MDCEVMixed) stop on GAUSS's
   relative-gradient rule.** `control.tol` is now MaxLik's `gradtol`
   (default `1e-5`, was a scipy `gtol` of `1e-8` on the summed -LL): the fit
   stops once `max|g|·max(|x|,1)/max(|f|,1)` of the per-individual mean -LL

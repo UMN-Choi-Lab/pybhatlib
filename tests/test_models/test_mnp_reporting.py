@@ -237,10 +237,10 @@ def test_covariance_restricts_curvature_to_free_coordinates(geometry, curvature,
 @pytest.mark.parametrize("scaling", ["first", "sumsq"])
 @pytest.mark.parametrize("n_random", [0, 1])
 def test_mixed_mnp_kernel_header_identifies_normalization(scaling, n_random):
-    from pybhatlib.models.mnpkercp import MNPKerCPControl
-    from pybhatlib.models.mnpkercp._mnpkercp_results import MNPKerCPResults, MixingSummary
+    from pybhatlib.models.mnp_mixed import MNPMixedControl
+    from pybhatlib.models.mnp_mixed._mnp_mixed_results import MNPMixedResults, MixingSummary
 
-    result = MNPKerCPResults.from_estimates([0.0], control=MNPKerCPControl(scaling=scaling))
+    result = MNPMixedResults.from_estimates([0.0], control=MNPMixedControl(scaling=scaling))
     names = (["x"] if n_random else []) + ["ker[b-a]", "ker[c-a]"]
     result.mixing_summary = MixingSummary(
         names=names, n_random=n_random, means=np.zeros(len(names)),

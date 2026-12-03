@@ -26,12 +26,12 @@ def _data():
 
 def _model(family, *, analytic=True, iid=True):
     df = _data()
-    if family in ("morp", "morp_flex"):
+    if family in ("morp", "morp_mixed"):
         module = importlib.import_module(f"pybhatlib.models.{family}")
         cls, control = ((module.MORPModel, module.MORPControl) if family == "morp"
-                        else (module.MORPFlexModel, module.MORPFlexControl))
+                        else (module.MORPMixedModel, module.MORPMixedControl))
         kwargs = dict(maxiter=0, verbose=0, iid=iid)
-        if family == "morp_flex":
+        if family == "morp_mixed":
             kwargs.update(n_rep=3, normvar=("x",), person_id="pid", want_covariance=False)
         else:
             kwargs.update(analytic_grad=analytic)
@@ -39,11 +39,11 @@ def _model(family, *, analytic=True, iid=True):
                    spec={"x": {"y1": "x0", "y2": "x1"}}, control=control(**kwargs))
     module = importlib.import_module(f"pybhatlib.models.{family}")
     names = {"mnl": ("MNLModel", "MNLControl"), "mnp": ("MNPModel", "MNPControl"),
-             "mixmnl": ("MixMNLModel", "MixMNLControl"),
-             "mnpkercp": ("MNPKerCPModel", "MNPKerCPControl")}
+             "mnl_mixed": ("MNLMixedModel", "MNLMixedControl"),
+             "mnp_mixed": ("MNPMixedModel", "MNPMixedControl")}
     cls, control = (getattr(module, name) for name in names[family])
     kwargs = dict(maxiter=0, verbose=0, want_covariance=False)
-    if family in ("mixmnl", "mnpkercp"):
+    if family in ("mnl_mixed", "mnp_mixed"):
         kwargs.update(n_rep=3, normvar=("x",), person_id="pid")
     if family == "mnp":
         kwargs.update(iid=True, analytic_grad=analytic)
@@ -138,7 +138,7 @@ def test_full_availability_retains_analytic_baseline(family, monkeypatch):
         assert ll == pytest.approx(np.log([.5, .5, .25, .25]).mean())
 
 
-@pytest.mark.parametrize("family", ["mixmnl", "mnpkercp"])
+@pytest.mark.parametrize("family", ["mnl_mixed", "mnp_mixed"])
 def test_mixed_availability_baseline_uses_basic_family(family, monkeypatch):
     from pybhatlib.models import _fit_diagnostics as diagnostics
     model = _model(family)
@@ -153,11 +153,11 @@ def test_mixed_availability_baseline_uses_basic_family(family, monkeypatch):
 
     monkeypatch.setattr(diagnostics, "_choice_constants_loglik", capture)
     result = model.fit()
-    assert called == ["mnl" if family == "mixmnl" else "mnp"]
+    assert called == ["mnl" if family == "mnl_mixed" else "mnp"]
     assert np.isfinite(result.loglik_constants)
 
 
-@pytest.mark.parametrize("family", ["mnl", "mnp", "morp", "mixmnl", "mnpkercp", "morp_flex"])
+@pytest.mark.parametrize("family", ["mnl", "mnp", "morp", "mnl_mixed", "mnp_mixed", "morp_mixed"])
 def test_fit_stores_nulls_and_actual_observed_probabilities(family, monkeypatch):
     collected = []
     original = MixedMSLEstimator.simulated_loglik
@@ -175,13 +175,13 @@ def test_fit_stores_nulls_and_actual_observed_probabilities(family, monkeypatch)
     monkeypatch.setattr(MixedMSLEstimator, "simulated_loglik", traced)
     model = _model(family)
     result = model.fit()
-    y = model.y_ord if family == "morp_flex" else model.y
-    is_ordinal = family in ("morp", "morp_flex")
+    y = model.y_ord if family == "morp_mixed" else model.y
+    is_ordinal = family in ("morp", "morp_mixed")
     categories = [3, 3] if is_ordinal else [3]
     y = np.asarray(y).reshape(len(y), -1)
     expected_c = sum(np.log(np.bincount(y[:, d], minlength=k)[y[:, d]] / len(y)).sum()
                      for d, k in enumerate(categories))
-    n_ind = 6 if family in ("mixmnl", "mnpkercp", "morp_flex") else len(y)
+    n_ind = 6 if family in ("mnl_mixed", "mnp_mixed", "morp_mixed") else len(y)
     assert result.loglik_constants == pytest.approx(expected_c / n_ind)
     expected_kc = sum(k - 1 for k in categories)
     assert result.n_constants_params == expected_kc
@@ -209,7 +209,7 @@ def test_fit_stores_nulls_and_actual_observed_probabilities(family, monkeypatch)
     summary = result.summary()
     assert "Mean LL(C)" in summary and "Mean LL(0)" in summary
     assert "APCP" in summary
-    if family in ("mnpkercp", "morp_flex"):
+    if family in ("mnp_mixed", "morp_mixed"):
         # The distribution blocks and null/prediction diagnostics must coexist
         # after combining the previously conflicting fit-result constructors.
         mixing = result.mixing_summary
@@ -321,9 +321,9 @@ def test_rho_squared_hand_computed_with_adjustment():
 
 def test_results_rho2_uses_panel_normalization_and_free_params():
     from pybhatlib.models._fit_diagnostics import FitMetricsMixin
-    from pybhatlib.models.mixmnl import MixMNLResults
+    from pybhatlib.models.mnl_mixed import MNLMixedResults
 
-    assert issubclass(MixMNLResults, FitMetricsMixin)
+    assert issubclass(MNLMixedResults, FitMetricsMixin)
 
     class Res(FitMetricsMixin):
         params = np.zeros(5)

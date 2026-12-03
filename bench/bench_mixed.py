@@ -1,8 +1,8 @@
 #!/usr/bin/env python
-"""Micro-benchmark harness for the mixed MORPFlex & MDCEVMixed engines.
+"""Micro-benchmark harness for the mixed MORPMixed & MDCEVMixed engines.
 
 Reconstructs each engine at its converged GAUSS fixture *exactly* as the parity
-tests do (``tests/test_mixed/test_morp_flex_gauss_parity.py`` and
+tests do (``tests/test_mixed/test_morp_mixed_gauss_parity.py`` and
 ``test_mdcev_mixed_gauss_parity.py``), using ``FixtureDrawSource`` on the fixture
 ``ass``/``b``, then for each model times the **median of 9 warm evals** of
 ``estimator.simulated_loglik(b, want_grad=False)`` and ``want_grad=True``.
@@ -20,7 +20,7 @@ optimization's delta is tracked alongside any parity drift in ``ll_val``.
 
 This is a pure timing harness (plan MIXED_PERF_PLAN.md section 5). It changes no
 numerics; the ``ll_val`` it prints IS the parity anchor and must stay at
-MORPFlex -7400.62680 / MDCEVMixed -14979.909828528662.
+MORPMixed -7400.62680 / MDCEVMixed -14979.909828528662.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from pybhatlib.vecup._panel import PanelIndex  # noqa: E402
 
 # --- Recorded baselines (plan section, median of warm evals) ------------------
 _BASELINES = {
-    "MORPFlex": {"ll_ms": 5043.0, "grad_ms": 8106.0, "ll_val": -7400.626799592934},
+    "MORPMixed": {"ll_ms": 5043.0, "grad_ms": 8106.0, "ll_val": -7400.626799592934},
     "MDCEVMixed": {"ll_ms": 1183.0, "grad_ms": 5018.0, "ll_val": -14979.9098285287},
 }
 
@@ -54,7 +54,7 @@ _CSV_LOG = os.path.join(_HERE, "mixed_perf_log.csv")
 
 
 # =============================================================================
-# MORPFlex reconstruction (mirrors test_morp_flex_gauss_parity.py)
+# MORPMixed reconstruction (mirrors test_morp_mixed_gauss_parity.py)
 # =============================================================================
 _MORP_FIX = os.path.join(_REPO, "tests", "fixtures", "mixed", "morp", "panelcommute_converged")
 _MORP_DATA = os.path.join(_REPO, "0714_UTA_request", "panel_commute_dataset_with_exog.csv")
@@ -75,12 +75,12 @@ _MORP_SPEC = {
 def _build_morp():
     import pandas as pd
 
-    from pybhatlib.models.morp_flex import MORPFlexControl, MORPFlexModel
+    from pybhatlib.models.morp_mixed import MORPMixedControl, MORPMixedModel
 
     df = pd.read_csv(_MORP_DATA, low_memory=False)
     df = df.sort_values("INDID", kind="mergesort").reset_index(drop=True)
 
-    ctrl = MORPFlexControl(
+    ctrl = MORPMixedControl(
         person_id="INDID",
         normvar=("UNO_M", "UNO_E"),
         copula=False,
@@ -91,7 +91,7 @@ def _build_morp():
         floor_pcomp=0.0,
         floor_z=0.0,
     )
-    model = MORPFlexModel(
+    model = MORPMixedModel(
         data=df,
         dep_vars=["M_stop_b", "E_stop_b"],
         spec=_MORP_SPEC,
@@ -254,7 +254,7 @@ def _print_table(rows):
         )
     print()
     print("Baselines (recorded): "
-          "MORPFlex 5043/8106 ms, MDCEVMixed 1183/5018 ms  (ll_ms/grad_ms)")
+          "MORPMixed 5043/8106 ms, MDCEVMixed 1183/5018 ms  (ll_ms/grad_ms)")
 
 
 def _append_csv(opt_id: str, rows):
@@ -283,9 +283,9 @@ def main(argv):
     est, b = _build_mdcev()
     rows.append(_bench_one("MDCEVMixed", est, b))
 
-    print("[bench_mixed] building MORPFlex engine at panelcommute_converged fixture ...")
+    print("[bench_mixed] building MORPMixed engine at panelcommute_converged fixture ...")
     est, b = _build_morp()
-    rows.append(_bench_one("MORPFlex", est, b))
+    rows.append(_bench_one("MORPMixed", est, b))
 
     print()
     _print_table(rows)

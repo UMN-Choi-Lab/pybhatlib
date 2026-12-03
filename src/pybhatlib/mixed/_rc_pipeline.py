@@ -455,7 +455,7 @@ class RandomCoefPipeline:
             df[:, di, di] = wscalrand[None, :]           # diag(wscalrand)
             return f1rand, df
 
-        # --- log-normal branch (MIXMNL 437-440 / 560-576) --------------------
+        # --- log-normal branch (MNL_MIXED 437-440 / 560-576) --------------------
         poslog = np.asarray(spec.poslog, dtype=np.float64)      # (K, nlog)
         posnolog = np.asarray(spec.posnolog, dtype=np.float64)  # (K, nnolog)
         wlog = poslog.T @ wscalrand                             # (nlog,)
@@ -468,7 +468,7 @@ class RandomCoefPipeline:
         if not want_grad:
             return f1rand, None
 
-        # d f1rand / d ftemprand, per observation (MIXMNL 562-572), vectorized
+        # d f1rand / d ftemprand, per observation (MNL_MIXED 562-572), vectorized
         # over ``q`` (identical batched-matmul semantics as the per-q loop):
         #   dhold2[q] = poslog @ diag(hold2[q] * wlog) @ poslog'
         # non-log (plain-scaled) block: wdiagrand @ posnolog @ posnolog'
@@ -580,8 +580,8 @@ class RandomCoefPipeline:
     ) -> NDArray:
         """``d f1rand_s / d wscalrand_r`` block, shape ``(Q, K, K)``.
 
-        Plain-scale branch (MIXMNL 579): ``diag(ftemprand)`` per observation.
-        Log-normal branch (MIXMNL 573-574): the ``exp``-scaled block contributes
+        Plain-scale branch (MNL_MIXED 579): ``diag(ftemprand)`` per observation.
+        Log-normal branch (MNL_MIXED 573-574): the ``exp``-scaled block contributes
         through ``wlog = poslog' @ wscalrand`` in addition to the plain-scaled
         block's ``diag(posnolog @ posnolog' @ ftemprand)``.
         """

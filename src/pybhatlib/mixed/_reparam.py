@@ -706,7 +706,7 @@ class EstimationSpace(ParamSpace):
         xscalrand = theta[sl["scal"]]
         xlam = theta[sl["lam"]]
 
-        # --- correlation Cholesky (MIXMNL 411-419, 521-533) -----------------
+        # --- correlation Cholesky (MNL_MIXED 411-419, 521-533) -----------------
         # Joint (MNP) case: the ``rcor`` block parameterizes the full
         # ``nrndtot = nrndcoef + kernel_dim`` correlation, but the pipeline
         # correlates only the ``nrndcoef`` random-coefficient draws through the
@@ -723,7 +723,7 @@ class EstimationSpace(ParamSpace):
                 gker = np.zeros((0, 0), dtype=np.float64)
                 gtempstar = gker
         elif joint:
-            # Embed a REDUCED active-pair vector (MNPKerCP layout) into the full
+            # Embed a REDUCED active-pair vector (MNPMixed layout) into the full
             # joint vecndup vector; a full-length vector (MORP) is used as is.
             if (spec.active_corr_pairs and xrand.size != k * (k - 1) // 2
                     and xrand.size == len(spec.active_corr_pairs)):
@@ -767,12 +767,12 @@ class EstimationSpace(ParamSpace):
                 gker = np.array(0.0)
                 gtempstar = gker
 
-        # --- scale (MIXMNL 421-425, 535-541) --------------------------------
+        # --- scale (MNL_MIXED 421-425, 535-541) --------------------------------
         wscalrand = safe_exp(xscalrand)
         wdiagrand = np.diag(wscalrand)
         dwscalranddxscalrand = np.diag(wscalrand) if want_grad else None
 
-        # --- Yeo-Johnson power (MIXMNL 426-427, 542-544) --------------------
+        # --- Yeo-Johnson power (MNL_MIXED 426-427, 542-544) --------------------
         actlam = np.asarray(spec.actlam, dtype=np.float64)
         raw_lam = 2.0 * cdlogit(xlam)
         mapped_lam = np.clip(raw_lam, _LAM_EPS, 2.0 - _LAM_EPS)
@@ -832,7 +832,7 @@ class ReportingSpace(ParamSpace):
         xmu[spec.fix_location_zero_mask > 0] = 0.0
 
         xrand = theta[sl["rcor"]]
-        # --- correlation from direct entries (MIXMNL 657-663) ---------------
+        # --- correlation from direct entries (MNL_MIXED 657-663) ---------------
         if spec.active_corr_pairs and self.layout.n_rcor != spec.nrndtot * (spec.nrndtot - 1) // 2:
             full_pairs = [(i, j) for i in range(spec.nrndtot)
                           for j in range(i + 1, spec.nrndtot)]
@@ -857,7 +857,7 @@ class ReportingSpace(ParamSpace):
             omegastar = np.ones((k, k), dtype=np.float64)
             x11chol = np.array(1.0)
 
-        # --- scale and lambda entered directly (MIXMNL 665-668) -------------
+        # --- scale and lambda entered directly (MNL_MIXED 665-668) -------------
         wscalrand = theta[sl["scal"]].copy()
         wdiagrand = np.diag(wscalrand)
         actlam = np.asarray(spec.actlam, dtype=np.float64)

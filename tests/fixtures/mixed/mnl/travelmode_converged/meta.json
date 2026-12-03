@@ -1,5 +1,5 @@
 {
-  "model": "mixmnl",
+  "model": "mnl_mixed",
   "kernel": "softmax",
   "dataset": "examples/data/TRAVELMODE.csv",
   "description": "GAUSS MIXMNL adapted to TRAVELMODE (cross-sectional mode choice, 3 alts). Random coefficients: IVTT normal, COST Yeo-Johnson. Fixed-b reference dump (converged estimates) from an instrumented lpr/lgd at fixed draws. Person = CASE (one obs per person => Dmask = I).",

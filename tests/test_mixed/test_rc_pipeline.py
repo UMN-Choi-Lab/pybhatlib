@@ -47,7 +47,7 @@ def _base_spec() -> MixingSpec:
 def _multiplicative_spec(spec: MixingSpec) -> MixingSpec:
     """Force a mixed additive/multiplicative injection mask.
 
-    The natural MIXMNL spec with no log coefficients is purely additive. To
+    The natural MNL_MIXED spec with no log coefficients is purely additive. To
     exercise the ``xmunew2`` (multiplicative) path we override the injection
     masks so that some random-coefficient positions inject multiplicatively.
     """
