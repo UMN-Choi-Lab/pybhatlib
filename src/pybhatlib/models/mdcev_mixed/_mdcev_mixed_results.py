@@ -1,7 +1,7 @@
 """Mixed MDCEV model results structure.
 
 Harmonized results object for the mixed / panel MDCEV model. Mirrors
-:class:`~pybhatlib.models.mixmnl._mixmnl_results.MixMNLResults`: canonical
+:class:`~pybhatlib.models.mnl_mixed._mnl_mixed_results.MNLMixedResults`: canonical
 estimation fields ``params`` (estimate vector), ``loglik`` (mean log-likelihood)
 and ``n_iter`` (iteration count), with the deprecated per-model aliases (``b`` /
 ``ll`` / ``n_iterations`` and the computed ``ll_total``) installed through the

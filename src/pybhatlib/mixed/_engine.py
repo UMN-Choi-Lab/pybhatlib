@@ -1,7 +1,7 @@
 """Shared MSL simulation engine for mixed/panel choice models (T0.13).
 
 This is the shared simulation engine that all four mixed-model families
-(``mixmnl``, ``mnpkercp``, ``morp_flex``, ``mdcev_mixed``) reuse; the only
+(``mnl_mixed``, ``mnp_mixed``, ``morp_mixed``, ``mdcev_mixed``) reuse; the only
 per-model piece is the inner :class:`~pybhatlib.mixed._kernel.MixedKernel`
 probability + score.  The engine (plan MIXED_PANEL_MODELS_PLAN.md 2.2/2.3):
 
@@ -650,7 +650,7 @@ class MixedMSLEstimator:
         Empty unless the layout carries every off-diagonal pair of the joint
         ``omegastar`` (``n_rcor == nrndtot*(nrndtot-1)//2``) while the spec marks
         only a subset active (``MixingSpec.active_corr_pairs``). Reduced layouts
-        (MNPKerCP) already drop inactive pairs, so nothing is masked there.
+        (MNPMixed) already drop inactive pairs, so nothing is masked there.
         """
         spec = self.spec
         layout = self.layout

@@ -4,7 +4,7 @@ One kernel-agnostic MSL skeleton (Halton draws -> Dmask panel broadcast ->
 correlation Cholesky -> Yeo-Johnson / log-normal / normal transform -> scale ->
 inject -> per-draw kernel probability -> per-person product -> average over draws
 -> analytic score through the reparameterisation Jacobians). Per-model families
-(``models/mixmnl`` etc.) supply only a :class:`MixedKernel`.
+(``models/mnl_mixed`` etc.) supply only a :class:`MixedKernel`.
 
 See ``docs/plans/MIXED_PANEL_MODELS_PLAN.md``.
 """

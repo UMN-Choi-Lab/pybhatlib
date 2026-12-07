@@ -11,9 +11,9 @@ import pytest
 from pybhatlib.mixed._draws import ScipyHaltonDrawSource
 from pybhatlib.mixed._halt_draws import ExplicitHaltonDrawSource, gethalton
 from pybhatlib.models.mdcev_mixed import MDCEVMixedControl
-from pybhatlib.models.mixmnl import MixMNLControl
-from pybhatlib.models.mnpkercp import MNPKerCPControl
-from pybhatlib.models.morp_flex import MORPFlexControl
+from pybhatlib.models.mnl_mixed import MNLMixedControl
+from pybhatlib.models.mnp_mixed import MNPMixedControl
+from pybhatlib.models.morp_mixed import MORPMixedControl
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "mixed" / "halton" / "gethalton_baseline.npz"
 CASES = [(5, 4, 3, 1), (7, 10, 5, 0), (4, 5, 16, 1), (3, 4, 48, 0)]  # nrep, nobs, ndim, corbreak
@@ -87,7 +87,7 @@ def test_run_gt_1_warns_when_deterministic():
 
 
 @pytest.mark.parametrize("control_class", [
-    MixMNLControl, MNPKerCPControl, MORPFlexControl, MDCEVMixedControl,
+    MNLMixedControl, MNPMixedControl, MORPMixedControl, MDCEVMixedControl,
 ])
 def test_invalid_draw_method_raises(control_class):
     with pytest.raises(ValueError, match="draw_method"):
@@ -95,7 +95,7 @@ def test_invalid_draw_method_raises(control_class):
 
 
 @pytest.mark.parametrize("control_class", [
-    MixMNLControl, MNPKerCPControl, MORPFlexControl, MDCEVMixedControl,
+    MNLMixedControl, MNPMixedControl, MORPMixedControl, MDCEVMixedControl,
 ])
 @pytest.mark.parametrize("draw_method", ["scipy", "explicit"])
 def test_valid_draw_method_constructs(control_class, draw_method):
@@ -103,8 +103,8 @@ def test_valid_draw_method_constructs(control_class, draw_method):
 
 
 def test_explicit_draw_source_selected():
-    from pybhatlib.models.mixmnl._mixmnl_model import MixMNLModel
+    from pybhatlib.models.mnl_mixed._mnl_mixed_model import MNLMixedModel
 
-    model = object.__new__(MixMNLModel)
+    model = object.__new__(MNLMixedModel)
     model.control = SimpleNamespace(draw_method="explicit", draw_seed=1)
     assert isinstance(model._make_draw_source(2, 5, 3), ExplicitHaltonDrawSource)

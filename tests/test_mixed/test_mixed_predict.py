@@ -31,7 +31,7 @@ from pybhatlib.mixed._predict import (
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline
 from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout
 from pybhatlib.mixed._spec import MixingSpec
-from pybhatlib.models.mixmnl._mixmnl_kernel import SoftmaxKernel
+from pybhatlib.models.mnl_mixed._mnl_mixed_kernel import SoftmaxKernel
 from pybhatlib.vecup._panel import PanelIndex
 
 NC = 3            # alternatives
@@ -85,7 +85,7 @@ def _softmax(V, avail):
 
 
 def _components(frame, *, normvar=(), n_rep=1, draw_seed=7):
-    """Assemble a MixedPredictComponents over the mixmnl softmax kernel."""
+    """Assemble a MixedPredictComponents over the mnl_mixed softmax kernel."""
     spec = MixingSpec.from_var_names(var_names=VAR_NAMES, normvar=tuple(normvar))
     layout = ParamLayout(
         n_beta=spec.n_beta,

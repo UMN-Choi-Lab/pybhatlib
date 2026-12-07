@@ -14,11 +14,11 @@ from pybhatlib.models.mnp._mnp_loglik import (
     _build_lambda, _build_lambda_direct, _lambda_par_to_unpar,
     _param_to_unpar, _per_obs_loglik_unpar, count_params, mnp_loglik,
 )
-from pybhatlib.models.mnpkercp import MNPKerCPControl, MNPKerCPModel
-from pybhatlib.models.mnpkercp._mnpkercp_ate import (
-    _prepare_at_params, mnpkercp_ate_from_params,
+from pybhatlib.models.mnp_mixed import MNPMixedControl, MNPMixedModel
+from pybhatlib.models.mnp_mixed._mnp_mixed_ate import (
+    _prepare_at_params, mnp_mixed_ate_from_params,
 )
-from pybhatlib.models.mnpkercp._mnpkercp_forecast import mnpkercp_predict
+from pybhatlib.models.mnp_mixed._mnp_mixed_forecast import mnp_mixed_predict
 
 
 def _data(n_alts=3):
@@ -41,7 +41,7 @@ def _fd(function, theta, eps=1e-6):
     ])
 
 
-@pytest.mark.parametrize("control,default", [(MNPControl, "sumsq"), (MNPKerCPControl, "sumsq")])
+@pytest.mark.parametrize("control,default", [(MNPControl, "sumsq"), (MNPMixedControl, "sumsq")])
 def test_defaults_and_validation(control, default):
     assert control().scaling == default
     with pytest.raises(ValueError, match="scaling"):
@@ -118,10 +118,10 @@ def test_basic_external_covariance_prediction_and_ate(scaling, n_alts):
 @pytest.mark.parametrize("copula", [False, True])
 def test_mixed_panel_gradient_and_external_reporting_roundtrip(scaling, copula):
     data, alts, spec = _data()
-    ctrl = MNPKerCPControl(scaling=scaling, normvar=["x"], copula=copula,
+    ctrl = MNPMixedControl(scaling=scaling, normvar=["x"], copula=copula,
                            person_id=None if copula else "person", n_rep=3,
                            method="me", verbose=0, floor_pcomp=0, floor_z=0)
-    model = MNPKerCPModel(data=data, alternatives=alts, spec=spec, control=ctrl)
+    model = MNPMixedModel(data=data, alternatives=alts, spec=spec, control=ctrl)
     mixing, layout = model._build_spec_layout()
     from pybhatlib.vecup._panel import PanelIndex
     est = model._build_estimator(mixing, layout, PanelIndex.from_ids(model.person_ids))
@@ -152,8 +152,8 @@ def test_mixed_panel_gradient_and_external_reporting_roundtrip(scaling, copula):
     np.testing.assert_array_equal(reported, original)
     ll_external, _ = model._est.simulated_loglik(model._theta_hat, want_grad=False)
     np.testing.assert_allclose(ll_external, ll, atol=1e-10)
-    forecast = mnpkercp_predict(model)
-    ate = mnpkercp_ate_from_params(reported, data=data, alternatives=alts,
+    forecast = mnp_mixed_predict(model)
+    ate = mnp_mixed_ate_from_params(reported, data=data, alternatives=alts,
                                  spec=spec, control=ctrl, scenarios={"zero": {"x1": 0}})
     np.testing.assert_allclose(ate.predicted_shares, forecast, atol=1e-10)
 
@@ -161,8 +161,8 @@ def test_mixed_panel_gradient_and_external_reporting_roundtrip(scaling, copula):
 @pytest.mark.parametrize("scaling", ["first", "sumsq"])
 def test_regular_and_mixed_kernel_normalization_agree(scaling):
     data, alts, spec = _data(4)
-    ctrl = MNPKerCPControl(scaling=scaling, verbose=0, n_rep=1)
-    model = MNPKerCPModel(data=data, alternatives=alts, spec=spec, control=ctrl)
+    ctrl = MNPMixedControl(scaling=scaling, verbose=0, n_rep=1)
+    model = MNPMixedModel(data=data, alternatives=alts, spec=spec, control=ctrl)
     mixing, layout = model._build_spec_layout()
     theta = np.zeros(layout.n_theta)
     raw = np.array([-0.3, 0.6])
@@ -209,9 +209,9 @@ def test_sumsq_fixed_logit_does_not_fix_individual_scales():
 @pytest.mark.parametrize("scaling", ["first", "sumsq"])
 def test_mixed_fit_reports_selected_kernel_scales(scaling):
     data, alts, spec = _data()
-    ctrl = MNPKerCPControl(scaling=scaling, method="me", verbose=0, n_rep=1,
+    ctrl = MNPMixedControl(scaling=scaling, method="me", verbose=0, n_rep=1,
                            maxiter=0, want_covariance=False)
-    model = MNPKerCPModel(data=data, alternatives=alts, spec=spec, control=ctrl)
+    model = MNPMixedModel(data=data, alternatives=alts, spec=spec, control=ctrl)
     _, layout = model._build_spec_layout()
     start = np.array([0.4, 0.1, -0.3])
     assert len(start) == layout.n_theta

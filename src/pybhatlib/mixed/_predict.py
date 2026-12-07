@@ -1,6 +1,6 @@
 """Shared mixed / panel prediction + ATE machinery (Phase 4).
 
-The four mixed-model families (``mixmnl``, ``mnpkercp``, ``morp_flex``,
+The four mixed-model families (``mnl_mixed``, ``mnp_mixed``, ``morp_mixed``,
 ``mdcev_mixed``) share one MSL simulation engine
 (:class:`~pybhatlib.mixed._engine.MixedMSLEstimator`); post-estimation
 prediction and ATE are equally shared here.  The formulation lifts each
@@ -38,7 +38,7 @@ plugs its kernel's per-draw prediction in one of two ways:
 
 If neither is supplied the discrete default
 (:func:`default_kernel_predict`, availability-masked softmax over ``Vsub``) is
-used -- correct for the logit-form families (MixMNL) and a documented default
+used -- correct for the logit-form families (MNLMixed) and a documented default
 for the others to override.
 
 Validation is by *collapse* (``nrndcoef = 0`` mixed prediction equals the
@@ -89,7 +89,7 @@ def _softmax_avail(Vsub: NDArray, avail: NDArray) -> NDArray:
     """Availability-masked softmax over alternatives (batched over obs).
 
     Numerically guarded (per-row max shift over available alternatives; zero
-    denominator guard), matching ``models/mnl`` and the mixmnl softmax kernel.
+    denominator guard), matching ``models/mnl`` and the mnl_mixed softmax kernel.
 
     Parameters
     ----------
@@ -131,7 +131,7 @@ def default_kernel_predict(
        differenced-MVNCD choice probabilities, MDCEV expected consumption);
     2. otherwise fall back to the availability-masked softmax over ``Vsub``
        (``obs.avail`` if present, else all-ones) -- correct for logit-form
-       kernels (MixMNL) and a documented default the other families override.
+       kernels (MNLMixed) and a documented default the other families override.
 
     Parameters
     ----------

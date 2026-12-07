@@ -1,4 +1,4 @@
-"""MixMNL random-coefficient summary offsets match the reporting vector.
+"""MNLMixed random-coefficient summary offsets match the reporting vector.
 
 The reporting vector is ``[beta | corr | sd | lam]`` with the correlation and
 lambda blocks always present (fixed entries for ``randdiag`` / non-YJ
@@ -10,9 +10,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pybhatlib.models.mixmnl._mixmnl_control import MixMNLControl
-from pybhatlib.models.mixmnl._mixmnl_model import MixMNLModel
-from tests.test_mixed.test_mixmnl_facade import (  # noqa: F401
+from pybhatlib.models.mnl_mixed._mnl_mixed_control import MNLMixedControl
+from pybhatlib.models.mnl_mixed._mnl_mixed_model import MNLMixedModel
+from tests.test_mixed.test_mnl_mixed_facade import (  # noqa: F401
     _ALTS,
     _SPEC,
     synthetic_mnl_data,
@@ -21,11 +21,11 @@ from tests.test_mixed.test_mixmnl_facade import (  # noqa: F401
 
 @pytest.mark.parametrize("randdiag", [True, False])
 def test_rc_summary_matches_reporting_vector(synthetic_mnl_data, randdiag):
-    ctrl = MixMNLControl(
+    ctrl = MNLMixedControl(
         normvar=("X1",), yjvar=("X2",), randdiag=randdiag,
         n_rep=4, verbose=0, maxiter=5, tol=1e-6,
     )
-    res = MixMNLModel(synthetic_mnl_data, _ALTS, spec=_SPEC, control=ctrl).fit()
+    res = MNLMixedModel(synthetic_mnl_data, _ALTS, spec=_SPEC, control=ctrl).fit()
     names, p = res.param_names, res.params
 
     np.testing.assert_allclose(

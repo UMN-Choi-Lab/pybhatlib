@@ -396,7 +396,7 @@ class MixingSpec:
         nthresh = int(sum(numthresh))
         nkernlam = nord if (nord > 0 and not normker) else 0
 
-        # --- fixed-component sign masks (MIXMNL 173-206) ---------------------
+        # --- fixed-component sign masks (MNL_MIXED 173-206) ---------------------
         indxvarneg = np.zeros(nvarm, dtype=np.float64)
         indxvarpos = np.zeros(nvarm, dtype=np.float64)
         indxvarnegpos = np.zeros(nvarm, dtype=np.float64)

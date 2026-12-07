@@ -8,7 +8,7 @@ The random-coefficient specification is given as lists of baseline-utility
 variable names (mirroring the GAUSS ``Mixed Traditional MDCEV.gss`` globals
 ``normvar`` / ``logvar`` / ``yjvar`` / ``varneg`` / ``varpos``); the MSL /
 reparameterization knobs (``n_rep`` / ``intordn1`` / ``spher`` / ``scal``) and the
-panel person-id column mirror :class:`~pybhatlib.models.mixmnl._mixmnl_control.MixMNLControl`.
+panel person-id column mirror :class:`~pybhatlib.models.mnl_mixed._mnl_mixed_control.MNLMixedControl`.
 The MDCEV-specific fields (``utility`` / ``outside_good_gamma`` / ``weight_var``)
 mirror :class:`~pybhatlib.models.mdcev._mdcev_control.MDCEVControl`.
 

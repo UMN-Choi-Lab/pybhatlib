@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pybhatlib.models.mnpkercp._mnpkercp_diff import dm_matrix
+from pybhatlib.models.mnp_mixed._mnp_mixed_diff import dm_matrix
 
 
 def _hand_built(chosen_idx: int, nc: int) -> np.ndarray:

@@ -25,7 +25,7 @@ from pybhatlib.mixed._engine import DesignData, MixedMSLEstimator, MSLConfig, Tr
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline
 from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout
 from pybhatlib.mixed._spec import MixingSpec
-from pybhatlib.models.mixmnl._mixmnl_kernel import SoftmaxKernel
+from pybhatlib.models.mnl_mixed._mnl_mixed_kernel import SoftmaxKernel
 from pybhatlib.vecup._panel import PanelIndex
 
 SCAL = 1.0

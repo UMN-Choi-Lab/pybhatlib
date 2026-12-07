@@ -35,22 +35,33 @@ from pybhatlib.models.morp import (
     morp_predict,
     morp_predict_category,
 )
-from pybhatlib.models.mixmnl import MixMNLControl, MixMNLModel, MixMNLResults
-from pybhatlib.models.mnpkercp import (
-    MNPKerCPControl,
-    MNPKerCPModel,
-    MNPKerCPResults,
+from pybhatlib.models.mnl_mixed import MNLMixedControl, MNLMixedModel, MNLMixedResults
+from pybhatlib.models.mnp_mixed import (
+    MNPMixedControl,
+    MNPMixedModel,
+    MNPMixedResults,
 )
-from pybhatlib.models.morp_flex import (
-    MORPFlexControl,
-    MORPFlexModel,
-    MORPFlexResults,
+from pybhatlib.models.morp_mixed import (
+    MORPMixedControl,
+    MORPMixedModel,
+    MORPMixedResults,
 )
 from pybhatlib.models.mdcev_mixed import (
     MDCEVMixedControl,
     MDCEVMixedModel,
     MDCEVMixedResults,
 )
+
+# Keep the original convenience imports for existing scripts and notebooks.
+MixMNLControl = MNLMixedControl
+MixMNLModel = MNLMixedModel
+MixMNLResults = MNLMixedResults
+MNPKerCPControl = MNPMixedControl
+MNPKerCPModel = MNPMixedModel
+MNPKerCPResults = MNPMixedResults
+MORPFlexControl = MORPMixedControl
+MORPFlexModel = MORPMixedModel
+MORPFlexResults = MORPMixedResults
 
 __all__ = [
     "__version__",
@@ -85,6 +96,19 @@ __all__ = [
     "morp_predict",
     "morp_predict_category",
     # Mixed / panel families (random coefficients, MSL over Halton draws)
+    "MNLMixedControl",
+    "MNLMixedModel",
+    "MNLMixedResults",
+    "MNPMixedControl",
+    "MNPMixedModel",
+    "MNPMixedResults",
+    "MORPMixedControl",
+    "MORPMixedModel",
+    "MORPMixedResults",
+    "MDCEVMixedControl",
+    "MDCEVMixedModel",
+    "MDCEVMixedResults",
+    # Legacy mixed-model aliases
     "MixMNLControl",
     "MixMNLModel",
     "MixMNLResults",
@@ -94,7 +118,4 @@ __all__ = [
     "MORPFlexControl",
     "MORPFlexModel",
     "MORPFlexResults",
-    "MDCEVMixedControl",
-    "MDCEVMixedModel",
-    "MDCEVMixedResults",
 ]

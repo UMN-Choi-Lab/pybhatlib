@@ -92,10 +92,12 @@ A runnable end-to-end example (with `morp_ate`, `morp_predict`,
 - **Multinomial Logit (MNL)**
 - **Linear regression (LR)** — single continuous outcome, closed-form OLS with
   classical / White-robust / BHHH standard errors
-- **Mixed / simulation-based models** — `MixMNLModel`, `MNPKerCPModel`,
-  `MORPFlexModel`, `MDCEVMixedModel` on a shared maximum-simulated-likelihood
+- **Mixed / simulation-based models** — `MNLMixedModel`, `MNPMixedModel`,
+  `MORPMixedModel`, `MDCEVMixedModel` on a shared maximum-simulated-likelihood
   engine (Halton draws, panel data, normal / log-normal / Yeo-Johnson
-  coefficient transforms). New and under active refinement.
+  coefficient transforms). Import the models and their prediction and ATE
+  functions from `pybhatlib.models.mnl_mixed`, `pybhatlib.models.mnp_mixed`,
+  `pybhatlib.models.morp_mixed`, and `pybhatlib.models.mdcev_mixed`.
 
 **Numerical core**
 - `vecup` — vecdup, matdupfull, LDLT decomposition, truncated MVN moments
@@ -115,7 +117,7 @@ A runnable end-to-end example (with `morp_ate`, `morp_predict`,
 - `loglik_constants` (LL(C)): MNL/MNP use analytic empirical shares when all
   alternatives are available. Otherwise they fit shared alternative constants
   with each observation's availability, using basic MNL or IID MNP likelihoods.
-  Mixed choice models use the same unmixed baselines. MORP/MORP-flex retain
+  Mixed choice models use the same unmixed baselines. Both MORP variants retain
   analytic independent threshold-only baselines, not correlated MORP null fits.
 - MDCEV/MDCEV-mixed LL(C) fits the basic MDCEV model with alternative constants
   in both baseline utility and inside-good gamma, plus free sigma, preserving
@@ -148,6 +150,30 @@ A runnable end-to-end example (with `morp_ate`, `morp_predict`,
   object from natural-space estimates, and `morp_ate_from_params` /
   `morp_joint_probs` (mean joint category-combination probabilities, the GAUSS
   `ate1.csv` equivalent) compute effects directly from them.
+
+## Mixed-model import migration
+
+Use the current names for new code. The previous module paths and names still
+work as aliases, including imports from the package root. Module paths below
+are relative to `pybhatlib.models`.
+
+| Previous module | Current module | Previous class prefix | Current class prefix |
+| --- | --- | --- | --- |
+| `mixmnl` | `mnl_mixed` | `MixMNL` | `MNLMixed` |
+| `mnpkercp` | `mnp_mixed` | `MNPKerCP` | `MNPMixed` |
+| `morp_flex` | `morp_mixed` | `MORPFlex` | `MORPMixed` |
+
+To migrate an existing script, apply the class prefix change to `Model`,
+`Control`, and `Results` imports,
+including imports from the `pybhatlib` package root. Apply the module prefix
+change to prediction, forecast, and ATE helpers. For example:
+
+```python
+from pybhatlib.models.mnp_mixed import MNPMixedControl, MNPMixedModel, mnp_mixed_ate
+```
+
+`MDCEVMixedModel` and the basic `MNPModel` API, including `mix=True`, retain
+their existing imports.
 
 ## Verification
 
@@ -214,7 +240,7 @@ Models (a)–(c) reproduce the GAUSS estimates and BHHH standard errors to ≤0.
 on every parameter (verified end-to-end against GAUSS 26.1.1 + MaxLik 5.0.9).
 Direct GAUSS coefficient/SE comparisons use `MNPControl(scaling="first")`.
 The default is now `scaling="sumsq"` (squared differenced kernel scales sum to
-one), matching MNPKerCP's existing default. This changes reported units;
+one), matching MNPMixed's existing default. This changes reported units;
 equivalent, consistently rescaled parameters give the same probabilities.
 Use `scaling="first"` for externally supplied IID GAUSS coefficients.
 `startb` always uses the selected optimizer coordinates; choosing `first`
