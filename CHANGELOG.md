@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **Mixed MDCEV estimates in log space by default** (`gauss_zero_floor=False`).
+  Even when a density would round to zero on the ordinary scale, its log
+  density and score still contribute to the simulated likelihood and gradient.
+  Use `gauss_zero_floor=True` only for comparisons with the legacy GAUSS
+  likelihood. It replaces each underflowed density with `1e-4` and assigns that
+  term a zero score. The replacement can outweigh valid draws, flatten the
+  gradient, and make the optimizer report convergence prematurely.
 - The preferred mixed-model module names are now `mnl_mixed`, `mnp_mixed`, and
   `morp_mixed`. The original module paths, classes, and post-estimation functions
   remain available as aliases. See the

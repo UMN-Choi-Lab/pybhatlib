@@ -14,14 +14,19 @@ def _summed(x, digits=None):
     return N * f, N * rosen_der(x)
 
 
-def test_relgrad_stop_on_per_unit_scale():
+def test_relgrad_stop_on_per_unit_scale(capsys):
     x0 = np.array([-1.2, 1.0, 0.8])
-    res = minimize_scipy(_summed, x0, tol=1e-5, verbose=0, obj_scale=N, maxiter=500)
+    res = minimize_scipy(_summed, x0, tol=1e-5, verbose=3, obj_scale=N, maxiter=500)
     f, g = res.fun / N, res.grad / N
     rel = np.max(np.abs(g) * np.maximum(np.abs(res.x), 1.0)) / max(abs(f), 1.0)
     assert res.status == 99 and res.converged
     assert rel < 1e-5
     np.testing.assert_allclose(res.x, 1.0, atol=1e-3)
+    rows = [line for line in capsys.readouterr().out.splitlines()
+            if line.lstrip().startswith("theta[")]
+    printed = [row.split()[-1] for row in rows[-len(x0):]]
+    expected = np.abs(g) * np.maximum(np.abs(res.x), 1) / max(abs(f), 1)
+    assert printed == [f"{value:.6f}" for value in expected]
 
 
 def test_line_search_stall_far_from_tol_is_not_converged():
@@ -31,6 +36,14 @@ def test_line_search_stall_far_from_tol_is_not_converged():
                          verbose=0, obj_scale=N, maxiter=500)
     assert res.status == 2
     assert not res.converged
+
+
+def test_iteration_table_formats_missing_gradient_as_zero(capsys):
+    minimize_scipy(lambda x: float(x @ x), np.array([2.0]), jac=False,
+                   verbose=3, maxiter=1, param_names=["x"])
+    row = next(line.split() for line in capsys.readouterr().out.splitlines()
+               if line.lstrip().startswith("x "))
+    assert row[-2:] == ["+0.000000", "0.000000"]
 
 
 def _scripted(monkeypatch, results):

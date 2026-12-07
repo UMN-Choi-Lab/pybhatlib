@@ -367,6 +367,14 @@ class TestMixingActive:
 
     def test_predict_shares_valid(self, binary_probit_data):
         model = self._fit_mixing(binary_probit_data)
+        results = model.results_
+        reported_index = results.param_names.index("scal[X]")
+        optimizer_index = model._optimizer_param_names(
+            model._mixing_spec, model._layout,
+        ).index("scal_theta[X]")
+        assert results.gradient_reported[reported_index] * results.params[reported_index] == pytest.approx(
+            results.gradient[optimizer_index], rel=1e-6, abs=1e-10,
+        )
         shares = model.predict()
         assert shares.shape == (len(_ALTS),)
         assert np.all(shares >= 0.0)

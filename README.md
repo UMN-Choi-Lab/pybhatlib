@@ -98,6 +98,11 @@ A runnable end-to-end example (with `morp_ate`, `morp_predict`,
   coefficient transforms). Import the models and their prediction and ATE
   functions from `pybhatlib.models.mnl_mixed`, `pybhatlib.models.mnp_mixed`,
   `pybhatlib.models.morp_mixed`, and `pybhatlib.models.mdcev_mixed`.
+  Mixed MDCEV uses log densities and their scores for estimation by default
+  (`gauss_zero_floor=False`), so densities that would round to zero still
+  contribute. Use `MDCEVMixedControl(gauss_zero_floor=True)` only for legacy
+  GAUSS comparisons. Its `1e-4` substitutions carry zero scores and can
+  outweigh valid draws, causing premature convergence.
 
 **Numerical core**
 - `vecup` — vecdup, matdupfull, LDLT decomposition, truncated MVN moments

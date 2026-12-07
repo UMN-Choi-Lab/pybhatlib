@@ -86,6 +86,13 @@ class TestMDCEVModel:
         assert np.all(np.isfinite(results.se))
         assert results.n_obs == len(df)
 
+        model.control.want_covariance = False
+        no_covariance = model.fit()
+        np.testing.assert_allclose(no_covariance.gradient, results.gradient)
+        sigma_row = next(line.split() for line in no_covariance.summary().splitlines()
+                         if line.lstrip().startswith("sigma "))
+        assert sigma_row[2:] == ["0.0000", "0.000", "0.0000", f"{results.gradient[-1]:.4f}"]
+
     def test_forecast_function_accepts_results_keyword(self, synthetic_mdcev_data):
         df = synthetic_mdcev_data
         model = MDCEVModel(

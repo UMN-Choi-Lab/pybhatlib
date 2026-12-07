@@ -53,6 +53,9 @@ class MNLMixedResults(FitMetricsMixin):
         Two-sided p-values.
     gradient : NDArray
         Final (summed) score vector at convergence, estimation space.
+    gradient_reported : NDArray or None
+        Final (summed) score in the same coordinates and order as ``params``.
+        Used by the coefficient table when available.
     loglik : float
         Mean simulated log-likelihood (per individual).
     loglik_constants, loglik_zero : float
@@ -120,6 +123,7 @@ class MNLMixedResults(FitMetricsMixin):
     control: MNLMixedControl | None = None
     data_path: str = ""
     message: str | None = None
+    gradient_reported: NDArray | None = None
     random_coef_names: list[str] | None = None
     random_coef_means: NDArray | None = None
     random_coef_scales: NDArray | None = None
@@ -256,12 +260,13 @@ class MNLMixedResults(FitMetricsMixin):
         lines.append(header)
         lines.append("  " + "-" * (len(header) - 2))
 
+        reported_gradient = self.gradient_reported
         for i, name in enumerate(self.param_names):
             est = self.params[i] if i < len(self.params) else 0.0
             se = self.se[i] if i < len(self.se) else 0.0
             t = self.t_stat[i] if i < len(self.t_stat) else 0.0
             p = self.p_value[i] if i < len(self.p_value) else 0.0
-            g = self.gradient[i] if i < len(self.gradient) else 0.0
+            g = reported_gradient[i] if reported_gradient is not None else 0.0
             lines.append(
                 f"  {name:<{name_width}s} {est:>10.4f} {se:>10.4f}"
                 f" {t:>10.3f} {p:>10.4f} {g:>10.4f}"

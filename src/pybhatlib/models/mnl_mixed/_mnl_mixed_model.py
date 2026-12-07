@@ -417,6 +417,8 @@ class MNLMixedModel(BaseModel):
 
         # ---- reporting-space BHHH covariance ------------------------------
         params_report = self._to_reporting(theta_hat, spec, layout, est.space)
+        J = self._reporting_jacobian(theta_hat, spec, layout, est.space)
+        gradient_reported = g_sum @ np.linalg.pinv(J)
         rc_names = [self.var_names[int(p)] for p in spec.mixpos]
         rc_means = None
         rc_scales = None
@@ -452,7 +454,6 @@ class MNLMixedModel(BaseModel):
                 cov_est = np.linalg.inv(B)
             except np.linalg.LinAlgError:
                 cov_est = np.linalg.pinv(B)
-            J = self._reporting_jacobian(theta_hat, spec, layout, est.space)
             cov = J @ cov_est @ J.T
             se = np.sqrt(np.maximum(np.diag(cov), 0.0))
             with np.errstate(invalid="ignore"):
@@ -492,6 +493,7 @@ class MNLMixedModel(BaseModel):
             t_stat=t_stat,
             p_value=p_value,
             gradient=g_sum,
+            gradient_reported=gradient_reported,
             loglik=ll_mean,
             n_obs=panel.n_obs,
             n_ind=panel.n_ind,
