@@ -255,6 +255,7 @@ class MDCEVModel(BaseModel):
         
         # ---- Optimise ------------------------------------------------
         method = "BFGS" if ctrl.optimizer == "bfgs" else "L-BFGS-B"
+        optimizer_names = list(self.param_names) + list(self.gamma_names) + ["log_sigma"]
 
         if ctrl.analytic_grad:
             def neg_ll_with_grad(x_active: NDArray):
@@ -268,7 +269,7 @@ class MDCEVModel(BaseModel):
                 tol=ctrl.tol,
                 verbose=ctrl.verbose,
                 jac=True,
-                param_names=list(self.param_names) + list(self.gamma_names) + ["sigma"],
+                param_names=optimizer_names,
             )
         else:
             res = minimize_scipy(
@@ -279,7 +280,7 @@ class MDCEVModel(BaseModel):
                 tol=ctrl.tol,
                 verbose=ctrl.verbose,
                 jac=False,
-                param_names=list(self.param_names) + list(self.gamma_names) + ["sigma"],
+                param_names=optimizer_names,
             )
 
         x_opt_active = res.x
@@ -292,15 +293,13 @@ class MDCEVModel(BaseModel):
         sigma_hat = float(x_reported[nvarm + nvargam])
 
         # ---- Covariance computation -------------------------------
+        g_obs_unpar = mdcev_gradient_unpar(
+            x_reported, dta, ivm, ivg, flagchm, flagprcm, wtind,
+            nvarm, nvargam, nc, eqmatgam, ctrl,
+        )
         se_bhhh = se_hessian = se_sandwich = None
         if ctrl.want_covariance:
             x_unpar = x_reported
-
-            # Compute per-observation gradients using analytic gradient function
-            g_obs_unpar = mdcev_gradient_unpar(
-                x_unpar, dta, ivm, ivg, flagchm, flagprcm, wtind,
-                nvarm, nvargam, nc, eqmatgam, ctrl,
-            )
 
             method = ctrl.se_method
             diagnostic = bool(getattr(ctrl, "se_diagnostic", False))
@@ -392,17 +391,7 @@ class MDCEVModel(BaseModel):
         ll_total = float(ll_obs_final.sum())
         ll_mean  = ll_total / n_obs
 
-        if ctrl.want_covariance:
-            # Use the total gradient from unpar space
-            g_reported = g_obs_unpar.sum(axis=0)
-        else:
-            # Fallback to par space gradient with delta method
-            g_final_full = mdcev_gradient(
-                x_opt, dta, ivm, ivg, flagchm, flagprcm, wtind,
-                nvarm, nvargam, nc, eqmatgam, ctrl,
-            ).sum(axis=0)
-            g_reported = g_final_full.copy()
-            g_reported[nvarm + nvargam] *= sigma_hat
+        g_reported = g_obs_unpar.sum(axis=0)
 
         t_elapsed = (time.time() - t_start) / 60.0
 

@@ -28,16 +28,16 @@ class LogitJacobianKernel:
     ``eqmatgam`` maps the supplied gamma parameters to satiation coefficients.
     Outside-good satiation is fixed by ``control.outside_good_gamma``.
 
-    ``gauss_zero_floor=True`` reproduces GAUSS's ``z <= 0 -> 1e-4`` rule: a
-    per-draw probability that underflows to zero in double precision is set
-    to ``1e-4`` (with zero score), so the likelihood matches GAUSS output.
-    ``False`` keeps the exact log-space probability.
+    The estimation default, ``gauss_zero_floor=False``, uses the log density
+    and score even when the density rounds to zero. For legacy GAUSS likelihood
+    comparisons, ``True`` substitutes ``1e-4`` and a zero score for each such
+    density. Those substitutions can dominate draw weights during estimation.
     """
 
     def __init__(self, n_util: int, nvargam: int, *,
                  control: MDCEVControl | None = None,
                  eqmatgam: NDArray | None = None,
-                 gauss_zero_floor: bool = True) -> None:
+                 gauss_zero_floor: bool = False) -> None:
         self.n_util = int(n_util)
         self.gauss_zero_floor = bool(gauss_zero_floor)
         self.nvargam = int(nvargam)

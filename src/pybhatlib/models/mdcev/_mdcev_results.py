@@ -277,14 +277,10 @@ class MDCEVResults(FitMetricsMixin):
             p   = self.p_value[i]    if i < len(self.p_value)    else 0.0
             g   = self.gradient[i]   if i < len(self.gradient)   else 0.0
             if se == 0 or se == "--":
-                se_str = t_str = p_str = g_str = "        --"
-            else:
-                se_str = f"{se:>10.4f}"
-                t_str  = f"{t:>10.3f}"
-                p_str  = f"{p:>10.4f}"
-                g_str  = f"{g:>10.4f}"
+                se = t = p = 0.0
             lines.append(
-                f"  {name:<{name_width}s} {est:>10.4f} {se_str}{t_str}{p_str}{g_str}"
+                f"  {name:<{name_width}s} {est:>10.4f} {se:>10.4f}"
+                f" {t:>10.3f} {p:>10.4f} {g:>10.4f}"
             )
 
         lines.append("")

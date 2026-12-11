@@ -245,11 +245,18 @@ class TestMNLMixedResultsInterface:
         with pytest.warns(DeprecationWarning):
             assert r.ll_total == pytest.approx(r.loglik * r.n_obs)
 
-    def test_summary_includes_gradient_column(self):
-        r = _minimal_results(gradient=np.array([1.0, -1e-7]))
+    @pytest.mark.parametrize("gradient_reported,expected", [
+        (np.array([1.0, -1e-7]), "1.0000"),
+        (None, "0.0000"),
+    ])
+    def test_summary_includes_gradient_column(self, gradient_reported, expected):
+        r = _minimal_results(
+            gradient=np.array([2.0, -1e-7]), gradient_reported=gradient_reported,
+        )
         text = r.summary()
         assert "Gradient" in text
-        assert "1.0000" in text
+        row = next(line.split() for line in text.splitlines() if line.lstrip().startswith("X1 "))
+        assert row[-1] == expected
 
     def test_legacy_construction_warns(self):
         # build the kwargs without ``params`` and inject the legacy ``b=``

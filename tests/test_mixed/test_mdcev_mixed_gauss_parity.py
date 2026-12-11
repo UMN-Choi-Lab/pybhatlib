@@ -95,9 +95,8 @@ def _data_path() -> str:
     )
 
 
-def _build_model(gauss_zero_floor: bool = True) -> MDCEVMixedModel:
+def _build_model(**control_overrides) -> MDCEVMixedModel:
     ctrl = MDCEVMixedControl(
-        gauss_zero_floor=gauss_zero_floor,
         utility="trad",
         logvar=("male_ho",),
         yjvar=("male_Soc",),
@@ -107,6 +106,7 @@ def _build_model(gauss_zero_floor: bool = True) -> MDCEVMixedModel:
         floor_pcomp=0.0,       # GAUSS w1 = 0
         floor_z=0.0,           # GAUSS w2 = 0
         verbose=0,
+        **control_overrides,
     )
     return MDCEVMixedModel(
         data=_data_path(),
@@ -131,7 +131,7 @@ def _gauss_b_inside_goods() -> np.ndarray:
 
 def test_mdcev_mixed_gauss_ll_parity():
     """Engine total LL at the fixture ``b`` == GAUSS -14979.9098285287."""
-    model = _build_model()
+    model = _build_model(gauss_zero_floor=True)
     spec, layout = model._build_spec_layout()
 
     # Inside-goods layout: GAUSS b minus the pinned outside gamma (G_Out).
@@ -167,10 +167,10 @@ def test_mdcev_mixed_gauss_ll_parity():
     assert worst < 1e-8, f"per-individual LL max|delta| = {worst:.3e}"
 
 
-def test_mdcev_mixed_without_gauss_zero_floor_is_lower():
-    """Without GAUSS's z <= 0 -> 1e-4 rule the exact log-space LL is lower,
+def test_mdcev_mixed_default_logspace_ll_is_lower():
+    """With the default log-space behavior the LL is lower than GAUSS's,
     because underflowed draws keep their true (tiny) probability."""
-    model = _build_model(gauss_zero_floor=False)
+    model = _build_model()
     spec, layout = model._build_spec_layout()
     panel = PanelIndex.from_ids(model.person_ids)
     draws = FixtureDrawSource(os.path.join(_FIXTURE, "ass.csv"))

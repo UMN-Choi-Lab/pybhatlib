@@ -59,10 +59,11 @@ class MDCEVMixedControl:
         ``u[.,1] = -1000``); passed through to the kernel's MDCEV control.
         It is excluded from ``gamma_spec``, optimization, and reported parameters.
     gauss_zero_floor : bool
-        Match GAUSS: a per-draw kernel probability that underflows to zero is
-        replaced by ``1e-4`` (default ``True``). ``False`` keeps the exact
-        log-space probability, which can give a lower LL than GAUSS at the
-        same parameters.
+        Defaults to ``False`` for estimation. Use log densities and their
+        scores even when the corresponding densities round to zero. Set to
+        ``True`` only for legacy GAUSS likelihood comparisons. Replacing each
+        underflowed density with ``1e-4`` and a zero score can outweigh valid
+        draws and cause premature convergence.
     n_rep : int
         Number of MSL replications (GAUSS ``nrep``), default 125.
     intordn1 : int
@@ -149,7 +150,7 @@ class MDCEVMixedControl:
     scal: float = 1.0
     floor_pcomp: float = 0.0
     floor_z: float = 0.0
-    gauss_zero_floor: bool = True
+    gauss_zero_floor: bool = False
     draw_seed: int | None = 13811
 
     # --- optimizer -----------------------------------------------------------

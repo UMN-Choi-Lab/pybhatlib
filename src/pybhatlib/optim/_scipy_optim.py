@@ -139,12 +139,22 @@ def minimize_scipy(
     last_eval: dict = {"x": None, "f": None, "g": None}
 
     def _get_fval_grad(xk):
-        """Return (fval, grad) regardless of jac mode."""
+        """Return the objective and its gradient when supplied by the caller."""
         if jac:
             fval, g = func(xk)
             return float(fval), np.asarray(g, dtype=np.float64)
         else:
-            return float(func(xk)), np.zeros_like(xk)
+            return float(func(xk)), None
+
+    def _relative_gradient_terms(x, f, g):
+        if obj_scale is None:
+            return np.abs(g) / np.maximum(np.abs(x), 1.0)
+        # GAUSS MaxLik relative gradient on the per-unit objective.
+        scale = obj_scale or 1.0
+        return (
+            np.abs(g / scale) * np.maximum(np.abs(x), 1.0)
+            / max(abs(f / scale), 1.0)
+        )
 
     def _print_param_table(xk, fval, grad):
         """Print per-iteration parameter/gradient/rel-gradient table (verbose=3)."""
@@ -155,8 +165,7 @@ def minimize_scipy(
             else [f"theta[{k}]" for k in range(len(xk))]
         )
 
-        # Relative gradient: |g_k| / max(|x_k|, 1)
-        rel_grad = np.abs(grad) / np.maximum(np.abs(xk), 1.0)
+        rel_grad = _relative_gradient_terms(xk, fval, grad) if grad is not None else None
 
         col_w_name = max(14, max(len(lb) for lb in labels) + 2)
         header = (
@@ -166,19 +175,11 @@ def minimize_scipy(
         print(f"  iter={iteration_count[0]}  f={fval:+.6f}")
         print(header)
         print("  " + "-" * (col_w_name + 3 * 16 + 4))
-        for k, (lb, v, g, rg) in enumerate(zip(labels, xk, grad, rel_grad)):
-            print(
-                f"  {lb:<{col_w_name}s}  {v:>+14.6f}  {g:>+14.6f}  {rg:>14.6f}"
-            )
+        for k, (lb, v) in enumerate(zip(labels, xk)):
+            g = grad[k] if grad is not None else 0.0
+            rg = rel_grad[k] if rel_grad is not None else 0.0
+            print(f"  {lb:<{col_w_name}s}  {v:>+14.6f}  {g:>+14.6f}  {rg:>14.6f}")
         print( " " )
-
-    def _gauss_relgrad(x, f, g):
-        """GAUSS MaxLik relative gradient on the per-unit objective."""
-        scale = obj_scale or 1.0
-        return float(
-            np.max(np.abs(g / scale) * np.maximum(np.abs(x), 1.0))
-            / max(abs(f / scale), 1.0)
-        )
 
     def callback(xk):
         iteration_count[0] += 1
@@ -192,7 +193,7 @@ def minimize_scipy(
                 and last_eval["f"] is not None
             ):
                 fval = last_eval["f"]
-                grad = last_eval["g"] if last_eval["g"] is not None else np.zeros_like(xk)
+                grad = last_eval["g"]
             else:
                 # Fallback: rare case (e.g. first callback before any cached eval)
                 fval, grad = _get_fval_grad(xk)
@@ -214,7 +215,7 @@ def minimize_scipy(
         if (
             obj_scale is not None and last_eval["g"] is not None
             and np.array_equal(xk, last_eval["x"])
-            and _gauss_relgrad(xk, last_eval["f"], last_eval["g"]) < tol
+            and np.max(_relative_gradient_terms(xk, last_eval["f"], last_eval["g"])) < tol
         ):
             raise StopIteration  # scipy >= 1.11: ends the run, status 99
 
@@ -348,16 +349,11 @@ def minimize_scipy(
         np.isfinite(result.fun) and np.all(np.isfinite(result.x))
         and np.all(np.isfinite(grad))
     )
+    rel_grad = float(np.max(_relative_gradient_terms(result.x, result.fun, grad), initial=0.0))
     if obj_scale is not None:
-        rel_grad = _gauss_relgrad(result.x, result.fun, grad) if grad.size else 0.0
         converged = bool(finite and rel_grad < tol)
         soft_tol, soft_methods = 10.0 * tol, ("BFGS", "L-BFGS-B")
     else:
-        rel_grad = (
-            float(np.max(np.abs(grad) / np.maximum(np.abs(result.x), 1.0)))
-            if grad.size
-            else 0.0
-        )
         soft_tol, soft_methods = _SOFT_RELGRAD_TOL, ("BFGS",)
     precision_limited = (
         method in soft_methods and not converged and status == 2
@@ -374,7 +370,7 @@ def minimize_scipy(
         print(f"  Final objective: {result.fun:.6f}")
         if precision_limited:
             print(
-                f"  (relative gradient {rel_grad:.2e} at numerical floor; "
+                f"  (relative gradient {rel_grad:.6f} at numerical floor; "
                 "line search precision-limited — treated as converged)"
             )
         if not converged:

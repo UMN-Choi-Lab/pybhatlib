@@ -477,6 +477,8 @@ class MORPMixedModel(BaseModel):
         converged = bool(res.converged) or grad_norm < ctrl.tol_check
 
         params_report = self._to_reporting(theta_hat, spec, layout, est.space)
+        J = self._reporting_jacobian(theta_hat, spec, layout, est.space)
+        gradient_reported = g_sum @ np.linalg.pinv(J)
         if ctrl.want_covariance:
             if ctrl.se_method.lower() != "bhhh":
                 raise ValueError(
@@ -488,7 +490,6 @@ class MORPMixedModel(BaseModel):
                 cov_est = np.linalg.inv(B)
             except np.linalg.LinAlgError:
                 cov_est = np.linalg.pinv(B)
-            J = self._reporting_jacobian(theta_hat, spec, layout, est.space)
             cov = J @ cov_est @ J.T
             se = np.sqrt(np.maximum(np.diag(cov), 0.0))
             with np.errstate(invalid="ignore"):
@@ -542,6 +543,7 @@ class MORPMixedModel(BaseModel):
             t_stat=t_stat,
             p_value=p_value,
             gradient=g_sum,
+            gradient_reported=gradient_reported,
             loglik=ll_mean,
             n_obs=panel.n_obs,
             n_ind=panel.n_ind,

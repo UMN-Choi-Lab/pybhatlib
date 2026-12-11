@@ -237,6 +237,11 @@ def mixed_fit():
 
 def test_mixing_predict_valid(mixed_fit):
     model, _ = mixed_fit
+    results = model.results_
+    scale_index = results.param_names.index("sd[x1]")
+    assert results.gradient_reported[scale_index] * results.params[scale_index] == pytest.approx(
+        results.gradient[scale_index], rel=1e-6, abs=1e-10,
+    )
     probs = model.predict()
     assert len(probs) == 2
     for d in range(2):
