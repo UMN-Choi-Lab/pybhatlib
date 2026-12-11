@@ -477,6 +477,17 @@ class MNPModel(BaseModel):
                 )
                 use_gpu = False
 
+            # The batched GPU kernel differences against every non-chosen
+            # alternative; it has no per-observation availability support.
+            if use_gpu and self.avail is not None and np.any(self.avail == 0):
+                warnings.warn(
+                    "GPU-accelerated gradient does not support restricted "
+                    "availability; falling back to the CPU path.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                use_gpu = False
+
         if use_gpu:
             import torch
             from pybhatlib.models.mnp._mnp_grad_gpu import mnp_gradient_gpu
@@ -766,18 +777,23 @@ class MNPModel(BaseModel):
     def predict(self, X_new=None, avail_new=None):
         """Predicted choice probabilities (see :func:`mnp_predict`).
 
-        ``X_new`` defaults to the training design matrix.
+        ``X_new`` defaults to the training design matrix (and ``avail_new``
+        to the training availability).
         """
         from pybhatlib.models.mnp._mnp_forecast import mnp_predict
 
-        X_new = self.X if X_new is None else X_new
+        if X_new is None:
+            X_new = self.X
+            avail_new = self.avail if avail_new is None else avail_new
         return mnp_predict(self._require_results(), X_new, avail_new)
 
     def predict_choice(self, X_new=None, avail_new=None):
         """Most-likely predicted alternative (see :func:`mnp_predict_choice`)."""
         from pybhatlib.models.mnp._mnp_forecast import mnp_predict_choice
 
-        X_new = self.X if X_new is None else X_new
+        if X_new is None:
+            X_new = self.X
+            avail_new = self.avail if avail_new is None else avail_new
         return mnp_predict_choice(self._require_results(), X_new, avail_new)
 
     def ate(self, *, scenarios=None, avail=None, **kwargs):
