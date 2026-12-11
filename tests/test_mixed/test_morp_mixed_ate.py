@@ -105,7 +105,7 @@ def test_collapse_predict_equals_fixed(collapse_fit):
         np.testing.assert_allclose(mixed_probs[d], fixed_probs[d], atol=1e-6)
 
 
-def test_randdiag_removes_joint_correlation_block():
+def test_randdiag_keeps_ordinal_correlation_block():
     model = MORPMixedModel(
         data=_make_data(n=20), dep_vars=DEP, spec=SPEC, n_categories=NCAT,
         control=MORPMixedControl(normvar=("x1",), randdiag=True, verbose=0),
@@ -115,10 +115,13 @@ def test_randdiag_removes_joint_correlation_block():
         spec, layout, PanelIndex.from_ids(model.person_ids)
     ).kernel.prepare(np.zeros(layout.n_theta), layout)
 
-    assert layout.n_rcor == 0
+    # randdiag fixes only the random-coefficient pairs; the ordinal-kernel
+    # correlation stays estimated (full joint block, inactive pairs masked).
+    assert layout.n_rcor == spec.nrndtot * (spec.nrndtot - 1) // 2
+    assert spec.active_corr_pairs == ((1, 2),)
     optimizer_names = model._param_names(spec, layout)
     assert len(optimizer_names) == layout.n_theta
-    assert not any(name.startswith("corr[") for name in optimizer_names)
+    assert "corr[ord1,ord2]" in optimizer_names
     np.testing.assert_array_equal(state.omegastar, np.eye(spec.nrndtot))
 
 
