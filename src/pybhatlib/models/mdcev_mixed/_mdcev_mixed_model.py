@@ -657,7 +657,7 @@ class MDCEVMixedModel(BaseModel):
         )
         return MDCEVMixedResults(
             loglik_constants=ll_c,
-            n_free_params=int(theta_hat.size),
+            n_free_params=est.n_free_params,
             n_constants_params=2 * (self.nc - 1) + 1,
             mixing_summary=mixing_summary,
             params=params_report,

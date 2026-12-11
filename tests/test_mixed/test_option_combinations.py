@@ -2,6 +2,8 @@
 correlation scores match finite differences, and ATEs from reported params
 match the fit path."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -15,6 +17,10 @@ from pybhatlib.models.mnl_mixed._mnl_mixed_model import MNLMixedModel
 from pybhatlib.models.mnp_mixed._mnp_mixed_ate import mnp_mixed_ate_from_params
 from pybhatlib.models.mnp_mixed._mnp_mixed_control import MNPMixedControl
 from pybhatlib.models.mnp_mixed._mnp_mixed_model import MNPMixedModel
+from pybhatlib.models.morp_mixed._morp_mixed_ate import (
+    morp_mixed_ate,
+    morp_mixed_ate_from_params,
+)
 from pybhatlib.models.morp_mixed._morp_mixed_control import MORPMixedControl
 from pybhatlib.models.morp_mixed._morp_mixed_model import MORPMixedModel
 from pybhatlib.vecup._panel import PanelIndex
@@ -88,6 +94,7 @@ def test_mnp_reduced_copula_rcor_score_matches_fd(choice_df, kw):
     dict(normvar=["X"]),
     dict(normvar=["X"], copula=True),
     dict(normvar=["X"], copula=True, iid=True),
+    dict(normvar=["X", "Z"], copula=True),
 ])
 def test_mnp_ate_from_params_matches_fit_path(choice_df, kw):
     ctrl = MNPMixedControl(n_rep=15, verbose=0, **kw)
@@ -149,3 +156,49 @@ def test_mnp_iid_fits(choice_df):
     model = MNPMixedModel(choice_df, ALTS, spec=SPEC, control=ctrl)
     res = model.fit()
     assert len(res.params) == len(res.param_names)
+
+
+def test_mnp_copula_iid_reports_implied_kernel_correlation(choice_df):
+    ctrl = MNPMixedControl(n_rep=15, verbose=0, normvar=["X"], copula=True, iid=True)
+    model = MNPMixedModel(choice_df, ALTS, spec=SPEC, control=ctrl)
+    spec, layout, est = _assemble(model)
+    theta = np.zeros(layout.n_theta)
+    theta[layout.slices()["rcor"]] = np.log(9.0)     # active rc<->kernel pairs
+    rep = model._to_reporting(theta, spec, layout, est.space)
+    corr = rep[spec.n_beta:spec.n_beta + 3]          # (rc,k1) (rc,k2) (k1,k2)
+    np.testing.assert_allclose(corr, [0.8, 0.8, 0.64], atol=1e-12)
+
+
+MORP_SPEC = {"x1": {"y1": "x1", "y2": "x1"}, "x2": {"y1": "x2", "y2": "x2"}}
+
+
+@pytest.mark.parametrize("kw", [
+    dict(normvar=("x1", "x2")),
+    dict(normvar=("x1", "x2"), randdiag=True),
+])
+def test_morp_ate_from_params_two_random_coefs(ordinal_df, kw):
+    ctrl = MORPMixedControl(n_rep=6, verbose=0, **kw)
+    model = MORPMixedModel(ordinal_df, ["y1", "y2"], MORP_SPEC, [3, 3], control=ctrl)
+    spec, layout, est = _assemble(model)
+    theta = np.random.default_rng(5).normal(0, 0.4, layout.n_theta)
+    rc = layout.slices()["rcor"]
+    theta[[rc.start + i for i in est._inactive_rcor]] = 0.0
+    model._fit_ctx = SimpleNamespace(theta=theta, spec=spec, layout=layout,
+                                     panel=PanelIndex.from_ids(model.person_ids),
+                                     est=est)
+    fit = morp_mixed_ate(model, scenarios={"s": {"x1": 1.0}})
+    rep = model._to_reporting(theta, spec, layout, est.space)
+    direct = morp_mixed_ate_from_params(
+        rep, data=ordinal_df, dep_vars=["y1", "y2"], spec=MORP_SPEC,
+        n_categories=[3, 3], control=ctrl, scenarios={"s": {"x1": 1.0}})
+    for a, b in zip(fit.predicted_probs, direct.predicted_probs):
+        np.testing.assert_allclose(b, a, atol=1e-10)
+
+
+def test_morp_n_free_params_excludes_masked_slots(ordinal_df):
+    ctrl = MORPMixedControl(normvar=("x1", "x2"), n_rep=5, verbose=0, randdiag=True)
+    model = MORPMixedModel(ordinal_df, ["y1", "y2"], MORP_SPEC, [3, 3], control=ctrl)
+    _, layout, est = _assemble(model)
+    # 4 thresholds + 2 means + 1 ordinal correlation + 2 scales
+    assert layout.n_theta == 16
+    assert est.n_free_params == 9

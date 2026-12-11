@@ -655,6 +655,13 @@ class MixedMSLEstimator:
             drcor = drcor[:, [full_pos[pair] for pair in active_pairs]]
         return drcor
 
+    @property
+    def n_free_params(self) -> int:
+        """Parameters the optimizer actually moves: ``n_theta`` minus masked
+        joint-correlation pairs and the YJ lambdas of non-YJ coefficients."""
+        n_fixed_lam = int(np.sum(np.asarray(self.spec.actlam) == 0))
+        return int(self.layout.n_theta - len(self._inactive_rcor) - n_fixed_lam)
+
     def _compute_inactive_rcor(self) -> tuple[int, ...]:
         """Inactive columns of a FULL joint ``rcor`` block, in ``vecndup`` order.
 
