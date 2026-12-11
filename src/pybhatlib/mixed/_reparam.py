@@ -625,6 +625,43 @@ def _reparam_xmu(
     return xmu, dxmudxmu1
 
 
+def joint_corr_from_active(
+    corr: NDArray, active_pairs: Sequence[tuple[int, int]], n: int
+) -> NDArray:
+    """Joint correlation matrix implied by its reported active entries.
+
+    Estimation fixes the radial parameter of every inactive pair at zero, which
+    makes that entry of the upper Cholesky factor ``L`` zero (the inactive
+    correlation itself is generally nonzero). Given the active correlations,
+    ``L`` follows by forward substitution, row by row.
+
+    Parameters
+    ----------
+    corr : NDArray, shape (len(active_pairs),)
+        Active off-diagonal correlations, in ``active_pairs`` order.
+    active_pairs : sequence of (int, int)
+        Active ``(i, j)`` pairs with ``i < j``.
+    n : int
+        Dimension of the joint correlation matrix.
+
+    Returns
+    -------
+    NDArray, shape (n, n)
+        ``L.T @ L``.
+    """
+    target = dict(zip((tuple(p) for p in active_pairs), np.asarray(corr, dtype=np.float64)))
+    L = np.zeros((n, n), dtype=np.float64)
+    for r in range(n):
+        d2 = 1.0 - float(L[:r, r] @ L[:r, r])
+        if d2 <= 0.0:
+            raise ValueError("reported correlations are not positive definite")
+        L[r, r] = np.sqrt(d2)
+        for j in range(r + 1, n):
+            if (r, j) in target:
+                L[r, j] = (target[(r, j)] - L[:r, r] @ L[:r, j]) / L[r, r]
+    return L.T @ L
+
+
 class ParamSpace:
     """Strategy interface mapping ``theta`` -> :class:`RCState`.
 
@@ -834,14 +871,7 @@ class ReportingSpace(ParamSpace):
         xrand = theta[sl["rcor"]]
         # --- correlation from direct entries (MNL_MIXED 657-663) ---------------
         if spec.active_corr_pairs and self.layout.n_rcor != spec.nrndtot * (spec.nrndtot - 1) // 2:
-            full_pairs = [(i, j) for i in range(spec.nrndtot)
-                          for j in range(i + 1, spec.nrndtot)]
-            full_corr = np.zeros(len(full_pairs), dtype=np.float64)
-            active_pos = {pair: idx for idx, pair in enumerate(spec.active_corr_pairs)}
-            for pos, pair in enumerate(full_pairs):
-                if pair in active_pos:
-                    full_corr[pos] = xrand[active_pos[pair]]
-            full = nearest_pd_correlation(matndupdiagonefull(full_corr))
+            full = joint_corr_from_active(xrand, spec.active_corr_pairs, spec.nrndtot)
             omegastar = full[:k, :k].copy()
             if spec.randdiag:
                 omegastar = np.eye(k, dtype=np.float64)
@@ -885,6 +915,7 @@ __all__ = [
     "ParamSpace",
     "EstimationSpace",
     "ReportingSpace",
+    "joint_corr_from_active",
     "wker_reparam",
     "thresh_reparam",
     "gcholeskycor",

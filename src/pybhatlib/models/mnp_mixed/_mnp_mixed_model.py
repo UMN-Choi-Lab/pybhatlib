@@ -51,7 +51,7 @@ from pybhatlib.mixed._draws import FixtureDrawSource, ScipyHaltonDrawSource
 from pybhatlib.mixed._halt_draws import ExplicitHaltonDrawSource
 from pybhatlib.mixed._engine import DesignData, MixedMSLEstimator, MSLConfig
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline
-from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout
+from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout, ReportingSpace
 from pybhatlib.mixed._spec import MixingSpec
 from pybhatlib.models._base import BaseModel
 from pybhatlib.models._fit_diagnostics import baseline_loglikelihoods
@@ -262,6 +262,7 @@ class MNPMixedModel(BaseModel):
             iid=ctrl.iid,
             active_corr_pairs=spec.active_corr_pairs,
             method=ctrl.method,
+            direct_corr=isinstance(space, ReportingSpace),
         )
         cfg = MSLConfig(
             n_rep=ctrl.n_rep,

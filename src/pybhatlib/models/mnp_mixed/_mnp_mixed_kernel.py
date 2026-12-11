@@ -77,6 +77,7 @@ from pybhatlib.gradmvn._mvncd_grad_ovus import mvncd_grad_ovus_analytic
 from pybhatlib.gradmvn._mvncd_grad_analytic import mvncd_grad_me_analytic
 from pybhatlib.gradmvn._mvncd import mvncd
 from pybhatlib.matgradient._radial import newcholparmscaled
+from pybhatlib.mixed._reparam import joint_corr_from_active
 from pybhatlib.mixed._copula import condition, gcondnewcov, gcondnewmean
 from pybhatlib.mixed._kernel import KernelObsResult
 from pybhatlib.models.mnp_mixed._mnp_mixed_diff import dm_matrix
@@ -172,7 +173,7 @@ class MvncdKernel:
     def __init__(
         self, nc: int, nrndcoef: int, *, copula: bool = False, scal: float = 1.0,
         iid: bool = False, active_corr_pairs: tuple[tuple[int, int], ...] | None = None,
-        method: str = "ovus", scaling: str = "sumsq",
+        method: str = "ovus", scaling: str = "sumsq", direct_corr: bool = False,
     ) -> None:
         if nc < 2:
             raise ValueError(f"nc must be >= 2, got {nc}")
@@ -189,6 +190,9 @@ class MvncdKernel:
         self.scal: float = float(scal)
         self.iid: bool = bool(iid)
         self.active_corr_pairs = active_corr_pairs
+        # True when theta carries reported correlations (ReportingSpace)
+        # rather than radial parameters.
+        self.direct_corr: bool = bool(direct_corr)
         self.method: str = str(method).lower()
         validate_scaling(scaling)
         self.scaling = scaling
@@ -235,6 +239,11 @@ class MvncdKernel:
         nrndtot = k + kd
         if layout.n_rcor == 0 and nrndtot > 1:
             omegastar = np.eye(nrndtot, dtype=np.float64)
+        elif nrndtot > 1 and self.direct_corr:
+            pairs = self.active_corr_pairs or [
+                (i, j) for i in range(nrndtot) for j in range(i + 1, nrndtot)
+            ]
+            omegastar = joint_corr_from_active(xrand, pairs, nrndtot)
         elif nrndtot > 1:
             pairs = self.active_corr_pairs
             if pairs is not None and len(xrand) != nrndtot * (nrndtot - 1) // 2:
