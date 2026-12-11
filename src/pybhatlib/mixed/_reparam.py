@@ -870,8 +870,16 @@ class ReportingSpace(ParamSpace):
 
         xrand = theta[sl["rcor"]]
         # --- correlation from direct entries (MNL_MIXED 657-663) ---------------
-        if spec.active_corr_pairs and self.layout.n_rcor != spec.nrndtot * (spec.nrndtot - 1) // 2:
-            full = joint_corr_from_active(xrand, spec.active_corr_pairs, spec.nrndtot)
+        if spec.nrndtot > k and self.layout.n_rcor > 0:
+            # Joint rc + kernel block (reduced or full-length): rebuild it from
+            # the active entries, then keep the rc sub-block.
+            pairs = tuple(spec.active_corr_pairs)
+            if xrand.size != len(pairs):
+                full_pairs = [(i, j) for i in range(spec.nrndtot)
+                              for j in range(i + 1, spec.nrndtot)]
+                pos = {pair: idx for idx, pair in enumerate(full_pairs)}
+                xrand = xrand[[pos[pair] for pair in pairs]]
+            full = joint_corr_from_active(xrand, pairs, spec.nrndtot)
             omegastar = full[:k, :k].copy()
             if spec.randdiag:
                 omegastar = np.eye(k, dtype=np.float64)
