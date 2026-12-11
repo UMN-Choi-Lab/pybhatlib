@@ -205,7 +205,9 @@ class MORPMixedModel(BaseModel):
         )
         layout = ParamLayout(
             n_beta=spec.n_beta,
-            n_rcor=spec.nrndtcor,     # joint rc + ordinal-kernel correlation
+            # Full joint rc + ordinal-kernel block; inactive pairs (incl.
+            # randdiag's rc pairs) are masked via active_corr_pairs.
+            n_rcor=spec.nrndtot * (spec.nrndtot - 1) // 2,
             n_scal=spec.nscale,
             n_lam=spec.numlam,
             n_kern=spec.n_kern,       # 0 for MORP (wker fixed to ones)
@@ -535,7 +537,7 @@ class MORPMixedModel(BaseModel):
         return MORPMixedResults(
             mixing_summary=mixing_summary,
             loglik_constants=ll_c, loglik_zero=ll_0,
-            n_free_params=int(theta_hat.size),
+            n_free_params=est.n_free_params,
             n_constants_params=sum(k - 1 for k in self.n_categories),
             average_correct_probability=est.average_correct_probability,
             params=params_report,

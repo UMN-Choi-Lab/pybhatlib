@@ -617,15 +617,21 @@ class MixedMSLEstimator:
                 out[:, [active_pairs.index(pair) for pair in rc_pairs]] = rc_corr @ grc.T
             return out
 
-        if n_free != layout.n_rcor:  # defensive: full-correlation layout
+        # A reduced copula layout (iid / randdiag) embeds its active entries
+        # into the full joint vector (zeros elsewhere) before the radial
+        # Cholesky, so the full-layout chain below holds at that point; keep
+        # only the active columns at the end.
+        reduced = n_free != layout.n_rcor
+        if reduced and len(active_pairs) != layout.n_rcor:  # defensive
             return np.zeros((Q, layout.n_rcor), dtype=np.float64)
 
         # (1) kernel's direct joint-correlation gradient (errbeta3 fixed).
         total = np.array(kev.dlogp_domega, dtype=np.float64)          # (Q, n_free)
 
-        # (2)+(3) x11chol-routed contributions into the RC sub-block.
+        # (2)+(3) x11chol-routed contributions into the RC sub-block
+        # (randdiag pins x11chol = I, so there is no such route).
         ncorr_rc = jac.df1randdx11chol.shape[1]
-        if ncorr_rc > 0:
+        if ncorr_rc > 0 and not self.spec.randdiag:
             chol_cot = (
                 np.einsum("qkr,qr->qk", jac.df1randdx11chol, df1_A)
                 + np.einsum("qkr,qr->qk", jac.gerrbeta3dx11chol, kev.dlogp_drc)
@@ -641,8 +647,20 @@ class MixedMSLEstimator:
         # single radial chain: d lnP / d(rcor) = grad1 @ (d lnP / d corr).
         # grad1[p, j] = d corr_offdiag[j] / d theta_p.
         grad1, _grad2 = gnewcholparmcorscaled(omega_full, scal)      # (n_free, n_free)
-        drcor = np.einsum("pj,qj->qp", grad1, total)                 # (Q, n_rcor)
+        drcor = np.einsum("pj,qj->qp", grad1, total)                 # (Q, n_free)
+        if reduced:
+            full_pairs = [(p, q) for p in range(nrndtot)
+                          for q in range(p + 1, nrndtot)]
+            full_pos = {pair: idx for idx, pair in enumerate(full_pairs)}
+            drcor = drcor[:, [full_pos[pair] for pair in active_pairs]]
         return drcor
+
+    @property
+    def n_free_params(self) -> int:
+        """Parameters the optimizer actually moves: ``n_theta`` minus masked
+        joint-correlation pairs and the YJ lambdas of non-YJ coefficients."""
+        n_fixed_lam = int(np.sum(np.asarray(self.spec.actlam) == 0))
+        return int(self.layout.n_theta - len(self._inactive_rcor) - n_fixed_lam)
 
     def _compute_inactive_rcor(self) -> tuple[int, ...]:
         """Inactive columns of a FULL joint ``rcor`` block, in ``vecndup`` order.

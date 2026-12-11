@@ -51,7 +51,7 @@ from pybhatlib.mixed._draws import FixtureDrawSource, ScipyHaltonDrawSource
 from pybhatlib.mixed._halt_draws import ExplicitHaltonDrawSource
 from pybhatlib.mixed._engine import DesignData, MixedMSLEstimator, MSLConfig
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline
-from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout
+from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout, ReportingSpace
 from pybhatlib.mixed._spec import MixingSpec
 from pybhatlib.models._base import BaseModel
 from pybhatlib.models._fit_diagnostics import baseline_loglikelihoods
@@ -262,6 +262,7 @@ class MNPMixedModel(BaseModel):
             iid=ctrl.iid,
             active_corr_pairs=spec.active_corr_pairs,
             method=ctrl.method,
+            direct_corr=isinstance(space, ReportingSpace),
         )
         cfg = MSLConfig(
             n_rep=ctrl.n_rep,
@@ -313,8 +314,9 @@ class MNPMixedModel(BaseModel):
         n_full_rcor = spec.nrndtot * (spec.nrndtot - 1) // 2
         rcor_r = np.zeros(n_full_rcor, dtype=np.float64)
         if layout.n_rcor > 0:
-            # Active entries are reported in full vecndup order; fixed entries
-            # remain present at zero for a stable reporting contract.
+            # Report the whole joint correlation in vecndup order: fixed pairs
+            # carry the value their zero radial parameter implies (nonzero for
+            # kernel pairs under copula + iid).
             full_pairs = [(i, j) for i in range(spec.nrndtot)
                           for j in range(i + 1, spec.nrndtot)]
             active_theta = np.asarray(theta[sl["rcor"]], dtype=np.float64)
@@ -325,10 +327,7 @@ class MNPMixedModel(BaseModel):
                     full_theta[pos] = active_theta[active_pos[pair]]
             cholall = newcholparmscaled(full_theta, space.scal)
             omega_joint = np.asarray(cholall).T @ np.asarray(cholall)
-            omega_vec = vecndup(omega_joint)
-            for pos, pair in enumerate(full_pairs):
-                if pair in active_pos:
-                    rcor_r[pos] = omega_vec[pos]
+            rcor_r = vecndup(omega_joint)
         scal_r = np.asarray(rc.wscalrand, dtype=np.float64).reshape(-1)
         if layout.n_kern:
             from pybhatlib.models._mnp_scaling import kernel_scales
@@ -575,7 +574,7 @@ class MNPMixedModel(BaseModel):
         return MNPMixedResults(
             mixing_summary=mixing_summary,
             loglik_constants=ll_c, loglik_zero=ll_0,
-            n_free_params=int(theta_hat.size),
+            n_free_params=est.n_free_params,
             n_constants_params=self.n_alts - 1,
             average_correct_probability=est.average_correct_probability,
             params=params_report,

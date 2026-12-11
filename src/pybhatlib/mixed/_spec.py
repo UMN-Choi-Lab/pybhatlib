@@ -383,7 +383,8 @@ class MixingSpec:
         # because the sum-of-squares reparam normalizes wker to unit norm. MORP
         # fixes wker = ones (GAUSS line 617), so it declares no kernel-scale
         # block (kernel_dim == 0 -> n_kern == 0).
-        n_kern = max(kernel_dim - 1, 0)
+        # iid fixes the kernel scales too, so it frees none.
+        n_kern = 0 if iid else max(kernel_dim - 1, 0)
         nscale = nrndcoef
 
         # --- MORP ordinal threshold + kernel-lam blocks (ordered-YJ driver) --

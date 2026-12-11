@@ -485,7 +485,7 @@ class MNLMixedModel(BaseModel):
         )
         return MNLMixedResults(
             loglik_constants=ll_c, loglik_zero=ll_0,
-            n_free_params=int(theta_hat.size),
+            n_free_params=est.n_free_params,
             n_constants_params=self.n_alts - 1,
             average_correct_probability=est.average_correct_probability,
             params=params_report,
@@ -601,6 +601,22 @@ class MNLMixedModel(BaseModel):
         ctrl = self.control
         spec, layout = self._build_spec_layout()
         panel = PanelIndex.from_ids(self.person_ids)
+        theta = np.asarray(theta, dtype=np.float64).ravel()
+        if reporting:
+            # results.params keeps randdiag's fixed zero correlations; the
+            # layout has no slot for them.
+            k = spec.nrndcoef
+            n_full_rcor = k * (k - 1) // 2
+            if (n_full_rcor != layout.n_rcor
+                    and theta.size == layout.n_theta + n_full_rcor - layout.n_rcor):
+                start = layout.slices()["rcor"].start
+                theta = np.concatenate([
+                    theta[:start], theta[start + n_full_rcor:]
+                ])
+        if theta.size != layout.n_theta:
+            raise ValueError(
+                f"params has length {theta.size}, expected {layout.n_theta}"
+            )
         space_cls = ReportingSpace if reporting else EstimationSpace
         space = space_cls(
             layout, scal=ctrl.scal, intordn1=ctrl.intordn1, spher=ctrl.spher
