@@ -14,6 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   current names.
 
 ### Fixed
+- **`MNPModel.predict()` / `mnp_predict` ignored mixture segments (`nseg > 1`).**
+  Predictions used segment 1's coefficients and covariance only, so they did not
+  match the fitted likelihood (Table 1 model (d): Σ log P(chosen) was -974.6 vs
+  LL -634.9). Mixture models now use the segment-weighted probability, the same
+  one `mnp_ate` and the likelihood already use. (#61)
 - **Mixed MORP (`MORPMixedModel`) with `copula=False` could not estimate its
   correlation parameters.** The rectangle-MVNCD kernel emitted no
   joint-correlation gradient without the copula, and the shared MSL engine then

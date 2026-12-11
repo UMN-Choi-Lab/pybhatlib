@@ -650,3 +650,25 @@ class TestNseg1ExplicitSuffixHelpfulError:
                 ranvars=["OVTT_seg1"],
                 travelmode_path=travelmode_path,
             )
+
+
+@pytest.mark.parametrize("scaling", ["first", "sumsq"])
+def test_predict_matches_mixture_likelihood(travelmode_path, scaling):
+    """Issue #61: predict() must use the segment-weighted mixture probability."""
+    from types import SimpleNamespace
+
+    from pybhatlib.models.mnp._mnp_forecast import mnp_predict
+    from pybhatlib.models.mnp._mnp_loglik import _per_obs_loglik
+
+    model = _make_model(SPEC_BASE, 2, ["OVTT"], travelmode_path, scaling=scaling)
+    np.random.seed(0)
+    theta = model._default_start_values()
+    theta += np.random.default_rng(61).normal(scale=0.3, size=theta.size)
+    results = SimpleNamespace(params=theta, control=model.control,
+                              ranvar_indices=model.ranvar_indices)
+
+    probs = mnp_predict(results, model.X, model.avail)
+    ll = _per_obs_loglik(theta, model.X, model.y, model.avail, model.n_alts,
+                         model.n_beta, model.control, model.ranvar_indices)
+    np.testing.assert_allclose(np.log(probs[np.arange(len(model.y)), model.y]), ll,
+                               atol=1e-10)
