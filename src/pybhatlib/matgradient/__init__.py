@@ -16,6 +16,14 @@ from pybhatlib.matgradient._radial import (
 )
 from pybhatlib.matgradient._corr_chol import gcholeskycor, ggradchol
 from pybhatlib.matgradient._chain_rules import chain_grad
+from pybhatlib.matgradient._restricted import (
+    CorrRestriction,
+    grestcholunconstcorscaled,
+    grestcholunconstscaled,
+    restcholunconstscaled,
+    restcorindx,
+    validate_correst,
+)
 
 __all__ = [
     "GradCovCorResult",
@@ -32,4 +40,10 @@ __all__ = [
     "gcholeskycor",
     "ggradchol",
     "chain_grad",
+    "CorrRestriction",
+    "validate_correst",
+    "restcorindx",
+    "restcholunconstscaled",
+    "grestcholunconstscaled",
+    "grestcholunconstcorscaled",
 ]

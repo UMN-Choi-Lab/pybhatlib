@@ -25,7 +25,12 @@ from pybhatlib.models._fit_diagnostics import record_probabilities, pause_probab
 from pybhatlib.backend._array_api import get_backend
 from pybhatlib.gradmvn._mvncd import mvncd, mvncd_log_batch
 from pybhatlib.matgradient._spherical import theta_to_corr
-from pybhatlib.models.mnp._mnp_control import MNPControl
+from pybhatlib.models.mnp._mnp_control import (
+    MNPControl,
+    mnp_corr_pairs,
+    mnp_corr_restriction,
+    n_mnp_corr_params,
+)
 from pybhatlib.models._mnp_scaling import kernel_scales, direct_kernel_scales
 from pybhatlib.models.mnp._mnp_grad_analytic import mnp_analytic_gradient
 from pybhatlib.utils._safe_reparam import safe_cholesky, safe_exp
@@ -524,7 +529,7 @@ def _unpack_params(
             n_lambda = n_scale
         else:
             # Full: (I-2) free scales + (I-1)*(I-2)/2 correlation params.
-            n_corr = (I - 1) * (I - 2) // 2
+            n_corr = n_mnp_corr_params(I, control)  # correst: active pairs only
             n_lambda = n_scale + n_corr
         params["lambda_params"] = theta[idx: idx + n_lambda]
         idx += n_lambda
@@ -633,17 +638,34 @@ def _build_lambda(
 
     # Full covariance: free scales + correlations via spherical parameterization.
     xscal = kernel_scales(lambda_params[:n_scale], control.scaling)
-
-    n_corr = dim * (dim - 1) // 2
-    if n_corr > 0 and len(lambda_params) > n_scale:
-        corr_theta = lambda_params[n_scale: n_scale + n_corr]
-        corr = theta_to_corr(corr_theta, dim)
-    else:
-        corr = np.eye(dim)
+    corr = _kernel_corr(lambda_params, n_scale, n_alts, control)
 
     # K = W1 @ omegastar @ W1, W1 = diag(xscal); K[0,0] == 1.
     W1 = np.diag(xscal)
     return W1 @ corr @ W1
+
+
+def _kernel_corr(
+    lambda_params: np.ndarray,
+    n_scale: int,
+    n_alts: int,
+    control: MNPControl,
+) -> np.ndarray:
+    """Differenced kernel correlation matrix from the lambda block.
+
+    The correlation parameters follow the ``n_scale`` free scales. With
+    ``correst`` only the active correlations are parameters and the
+    restricted Cholesky keeps the masked ones exactly zero.
+    """
+    dim = n_alts - 1
+    n_corr = n_mnp_corr_params(n_alts, control)
+    if n_corr == 0 or len(lambda_params) <= n_scale:
+        return np.eye(dim)
+    corr_theta = lambda_params[n_scale: n_scale + n_corr]
+    restriction = mnp_corr_restriction(n_alts, control)
+    if restriction is not None:
+        return restriction.corr(corr_theta)
+    return theta_to_corr(corr_theta, dim)
 
 
 def _build_omega_cholesky(
@@ -729,15 +751,38 @@ def _build_lambda_direct(
     free = lambda_params_unpar[:n_scale] if n_scale > 0 else np.empty(0)
     xscal = direct_kernel_scales(free, control.scaling)
 
-    n_corr = dim * (dim - 1) // 2
+    n_corr = n_mnp_corr_params(n_alts, control)
     if n_corr > 0 and len(lambda_params_unpar) > n_scale:
-        corrs_upper = lambda_params_unpar[n_scale: n_scale + n_corr]
+        corrs_upper = _embed_active_corrs(
+            lambda_params_unpar[n_scale: n_scale + n_corr], n_alts, control,
+        )
         corr = _matndupdiagonefull(corrs_upper, dim)
     else:
         corr = np.eye(dim)
 
     W1 = np.diag(xscal)
     return W1 @ corr @ W1
+
+
+def _embed_active_corrs(
+    corrs_active: np.ndarray, n_alts: int, control: MNPControl
+) -> np.ndarray:
+    """Strict-upper kernel correlation vector from the estimated entries.
+
+    With ``correst`` the direct (unparameterized) layout stores only the active
+    correlations (row-based order); the restricted ones are exactly zero.
+    Without restrictions the vector is returned unchanged.
+    """
+    corrs_active = np.asarray(corrs_active, dtype=np.float64)
+    if mnp_corr_restriction(n_alts, control) is None:
+        return corrs_active
+    dim = n_alts - 1
+    pairs = [(i, j) for i in range(dim) for j in range(i + 1, dim)]
+    pos = {pair: k for k, pair in enumerate(pairs)}
+    out = np.zeros(len(pairs), dtype=np.float64)
+    for value, pair in zip(corrs_active, mnp_corr_pairs(n_alts, control)):
+        out[pos[pair]] = value
+    return out
 
 
 def _matndupdiagonefull(corrs_upper: np.ndarray, p: int) -> np.ndarray:
@@ -940,11 +985,14 @@ def _lambda_par_to_unpar(
     # Full: log free-scales + angle-thetas -> free-scales + corrs.
     scales = kernel_scales(lambda_params[:n_scale], control.scaling)[1:]
 
-    n_corr = dim * (dim - 1) // 2
+    n_corr = n_mnp_corr_params(n_alts, control)
     if n_corr > 0 and len(lambda_params) > n_scale:
-        corr_theta = lambda_params[n_scale: n_scale + n_corr]
-        corr = theta_to_corr(corr_theta, dim)
-        corrs_upper = _vecndup(corr)
+        corr = _kernel_corr(lambda_params, n_scale, n_alts, control)
+        # correst: only the estimated correlations are coordinates.
+        corrs_upper = np.array(
+            [corr[i, j] for i, j in mnp_corr_pairs(n_alts, control)],
+            dtype=np.float64,
+        )
     else:
         corrs_upper = np.zeros(0, dtype=np.float64)
 
@@ -1441,7 +1489,7 @@ def _unpack_params_unpar(
         if control.heteronly:
             n_lambda = n_scale
         else:
-            n_corr = (I - 1) * (I - 2) // 2
+            n_corr = n_mnp_corr_params(I, control)  # correst: active pairs only
             n_lambda = n_scale + n_corr
         params["lambda_params"] = theta[idx: idx + n_lambda]
         idx += n_lambda
@@ -1688,7 +1736,8 @@ def count_params(
         if control.heteronly:
             n += n_scale  # free scales only
         else:
-            n += n_scale + dim * (dim - 1) // 2  # free scales + correlations
+            # free scales + correlations (correst: estimated pairs only)
+            n += n_scale + n_mnp_corr_params(I, control)
 
     if control.mix and ranvar_indices is not None:
         n_rand = len(ranvar_indices)

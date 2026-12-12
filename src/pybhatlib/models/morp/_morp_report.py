@@ -42,7 +42,12 @@ from pybhatlib.matgradient._spherical import (
     grad_corr_theta,
     theta_to_corr,
 )
-from pybhatlib.models.morp._morp_control import MORPControl
+from pybhatlib.models.morp._morp_control import (
+    MORPControl,
+    morp_corr_pairs,
+    morp_corr_restriction,
+    n_morp_corr_params,
+)
 
 __all__ = ["MORPReportTable", "reporting_jacobian", "build_morp_report"]
 
@@ -128,7 +133,7 @@ def reporting_jacobian(
     # actual correlation entries; fill it in place.
     if _has_corr_block(control):
         c0 = _corr_block_start(theta, n_beta, n_dims, n_categories, control)
-        n_corr = n_dims * (n_dims - 1) // 2
+        n_corr = n_morp_corr_params(n_dims, control)
         if n_corr > 0:
             corr_theta = theta[c0 : c0 + n_corr]
             G[c0 : c0 + n_corr, c0 : c0 + n_corr] = _corr_reporting_block(
@@ -181,6 +186,9 @@ def _corr_block_start(
 
 def _correlation_from_theta(corr_theta: NDArray, n_dims: int, control: MORPControl) -> NDArray:
     """Correlation matrix implied by the raw corr slots (matches the unpack)."""
+    restriction = morp_corr_restriction(n_dims, control)
+    if restriction is not None:
+        return restriction.corr(corr_theta)
     if control.spherical:
         return theta_to_corr(corr_theta, n_dims)
     corr = np.eye(n_dims, dtype=np.float64)
@@ -201,6 +209,16 @@ def _corr_reporting_block(corr_theta: NDArray, n_dims: int, control: MORPControl
     :func:`grad_corr_theta`; for the direct ``tanh`` parameterisation it is the
     diagonal ``1 - rho**2``.
     """
+    restriction = morp_corr_restriction(n_dims, control)
+    if restriction is not None:
+        # correst: rows are the estimated correlations (row-based order of the
+        # active pairs), columns the active parameters.
+        _, jac = restriction.corr_jac(corr_theta)
+        cols = [
+            _corr_upper_index(i, j, n_dims)
+            for i, j in morp_corr_pairs(n_dims, control)
+        ]
+        return jac[:, cols].T
     n_corr = n_dims * (n_dims - 1) // 2
     if control.spherical:
         # grad_corr_theta: jac[theta_pos, upper_idx] = d corr_upper / d theta.
@@ -274,14 +292,11 @@ def build_morp_report(
     # the printed correlation matrix and GAUSS. Names already read corr_<i>_<j>.
     if _has_corr_block(control):
         c0 = _corr_block_start(theta, n_beta, n_dims, n_categories, control)
-        n_corr = n_dims * (n_dims - 1) // 2
+        n_corr = n_morp_corr_params(n_dims, control)
         if n_corr > 0:
             corr_mat = _correlation_from_theta(theta[c0 : c0 + n_corr], n_dims, control)
-            c = 0
-            for i in range(n_dims):
-                for j in range(i + 1, n_dims):
-                    estimate[c0 + c] = corr_mat[i, j]
-                    c += 1
+            for c, (i, j) in enumerate(morp_corr_pairs(n_dims, control)):
+                estimate[c0 + c] = corr_mat[i, j]
 
     # Delta-method SEs: Cov(r) = G Cov(theta) G^T.
     if cov is not None:

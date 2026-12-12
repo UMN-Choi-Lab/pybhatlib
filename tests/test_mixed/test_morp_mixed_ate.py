@@ -143,31 +143,39 @@ def test_observation_weights_are_averaged_by_person():
     np.testing.assert_allclose(estimator.weightind, [2.0, 4.0])
 
 
-def test_iid_forces_ordinal_independence():
+def test_iid_holds_ordinal_correlation_at_zero():
+    """iid holds the ordinal radial parameter at zero (GAUSS ``_max_active``)
+    instead of overwriting the kernel's omegastar."""
     model = MORPMixedModel(
         data=_make_data(n=20), dep_vars=DEP, spec=SPEC, n_categories=NCAT,
         control=MORPMixedControl(iid=True),
     )
     spec, layout = model._build_spec_layout()
-    theta = np.zeros(layout.n_theta)
     optimizer_names = model._param_names(spec, layout)
     assert len(optimizer_names) == layout.n_theta
-    theta[layout.slices()["rcor"]] = 0.8
-    state = model._build_estimator(
-        spec, layout, PanelIndex.from_ids(model.person_ids)
-    ).kernel.prepare(theta, layout)
+    est = model._build_estimator(spec, layout, PanelIndex.from_ids(model.person_ids))
+    assert spec.active_corr_pairs == ()
+    assert est._inactive_rcor == tuple(range(layout.n_rcor))
 
+    theta = np.zeros(layout.n_theta)
+    state = est.kernel.prepare(theta, layout)
     np.testing.assert_array_equal(state.xi2subq, np.eye(2))
+    _, grad = est.objective(theta)
+    rcor = np.arange(layout.n_theta)[layout.slices()["rcor"]]
+    np.testing.assert_array_equal(grad[rcor], 0.0)
 
 
-def test_correst_masks_selected_ordinal_correlations():
+def test_correst_removes_restricted_ordinal_correlations():
+    """correst restricts the pair to exactly zero and drops its parameter."""
     model = MORPMixedModel(
         data=_make_data(n=20), dep_vars=DEP, spec=SPEC, n_categories=NCAT,
         control=MORPMixedControl(correst=np.eye(2)),
     )
     spec, layout = model._build_spec_layout()
+    assert spec.restricted_corr_pairs == ((0, 1),)
+    assert layout.n_rcor == 0
+    assert not any(n.startswith("corr[") for n in model._param_names(spec, layout))
     theta = np.zeros(layout.n_theta)
-    theta[layout.slices()["rcor"]] = 0.8
     state = model._build_estimator(
         spec, layout, PanelIndex.from_ids(model.person_ids)
     ).kernel.prepare(theta, layout)

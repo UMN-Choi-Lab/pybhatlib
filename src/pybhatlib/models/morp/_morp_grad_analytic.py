@@ -48,7 +48,11 @@ from pybhatlib.utils._safe_reparam import safe_exp
 from pybhatlib.gradmvn._mvncd_grad_analytic import mvncd_grad_me_analytic
 from pybhatlib.gradmvn._mvncd_grad_ovus import mvncd_grad_ovus_analytic
 from pybhatlib.matgradient._spherical import grad_corr_theta, theta_to_corr
-from pybhatlib.models.morp._morp_control import MORPControl
+from pybhatlib.models.morp._morp_control import (
+    MORPControl,
+    morp_corr_restriction,
+    n_morp_corr_params,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +257,9 @@ def _layout_indices(
 
     cov_slice = None
     if not control.iid:
-        n_corr = n_dims * (n_dims - 1) // 2
+        n_corr = (
+            0 if control.heteronly else n_morp_corr_params(n_dims, control)
+        )
         if control.heteronly:
             n_cov = n_dims - 1
         elif getattr(control, "fix_scales", False):
@@ -351,9 +357,14 @@ def _build_sigma_components(
         scales = np.ones(K, dtype=np.float64)
         scales[1:] = safe_exp(cov_params[:n_scale])
 
-    n_corr = K * (K - 1) // 2
+    n_corr = n_morp_corr_params(K, control)
     corr_theta = cov_params[n_scale: n_scale + n_corr]
-    if control.spherical:
+    restriction = morp_corr_restriction(K, control)
+    if restriction is not None:
+        # correst: Jacobian of the restricted correlation matrix w.r.t. the
+        # active correlation parameters only (GAUSS grestchol*cor chain).
+        corr, corr_jac = restriction.corr_jac(corr_theta)
+    elif control.spherical:
         corr = theta_to_corr(corr_theta, K)
         corr_jac = grad_corr_theta(corr_theta, K)
     else:
@@ -705,7 +716,7 @@ def _adj_sigma_to_params(
     # Full: scales (K-1 free, or 0 when fix_scales=True) then correlations.
     fix_scales = getattr(control, "fix_scales", False)
     n_scale = 0 if fix_scales else K - 1
-    n_corr = K * (K - 1) // 2
+    n_corr = n_morp_corr_params(K, control)
     out = np.zeros(n_scale + n_corr, dtype=np.float64)
 
     # ---- Scale block ----
@@ -740,7 +751,8 @@ def _adj_sigma_to_params(
                 vidx += 1
 
         if corr_jac is not None:
-            # Spherical: chain through corr_jac : (n_corr, n_corr_upper)
+            # Spherical / restricted: chain through corr_jac
+            # (n_corr, n_corr_upper).
             out[n_scale: n_scale + n_corr] = corr_jac @ adj_corr_vech
         else:
             # Tanh parameterization. corr[i,j] = tanh(corr_theta[c]) for

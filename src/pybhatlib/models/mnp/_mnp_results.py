@@ -302,7 +302,19 @@ class MNPResults(FitMetricsMixin):
             theta.extend(encode_kernel_scales(scales / norm, control.scaling).tolist())
             if not control.heteronly:
                 corr = Lambda / np.outer(scales, scales)
-                theta.extend(corr_to_theta(corr, dim).tolist())
+                from pybhatlib.models.mnp._mnp_control import mnp_corr_restriction
+
+                restriction = mnp_corr_restriction(dim + 1, control)
+                if restriction is not None:  # correst: free pairs only
+                    for a, b in restriction.restricted_pairs:
+                        if not np.isclose(corr[a, b], 0.0, atol=1e-8):
+                            raise ValueError(
+                                f"kernel_cov[{a},{b}] must be 0: control.correst "
+                                "restricts this kernel correlation"
+                            )
+                    theta.extend(restriction.theta_from_corr(corr).tolist())
+                else:
+                    theta.extend(corr_to_theta(corr, dim).tolist())
 
         theta_arr = np.asarray(theta, dtype=np.float64)
 

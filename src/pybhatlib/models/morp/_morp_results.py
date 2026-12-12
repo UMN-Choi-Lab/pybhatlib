@@ -380,6 +380,7 @@ class MORPResults(FitMetricsMixin):
         from pybhatlib.models.morp._morp_control import (
             MORPControl as _MC,
             morp_control_replace,
+            morp_corr_pairs,
         )
         from pybhatlib.models.morp._morp_report import build_morp_report
 
@@ -394,8 +395,11 @@ class MORPResults(FitMetricsMixin):
         iid = correlation is None
 
         base = control if control is not None else _MC(iid=iid)
+        # A ``correst`` restriction carries over (its restricted pairs have no
+        # parameter); it is dropped for an IID model.
         control = morp_control_replace(
-            base, iid=iid, spherical=False, fix_scales=True, heteronly=False
+            base, iid=iid, spherical=False, fix_scales=True, heteronly=False,
+            correst=None if iid else getattr(base, "correst", None),
         )
 
         # Encode raw optimiser-space theta from the natural quantities.
@@ -436,14 +440,23 @@ class MORPResults(FitMetricsMixin):
                             f"{corr_mat[i, j]:g} != [{j},{i}]={corr_mat[j, i]:g}. "
                             "Pass the same value in both off-diagonal positions."
                         )
+            corr_pairs = morp_corr_pairs(n_dims, control)
             for i in range(n_dims):
                 for j in range(i + 1, n_dims):
-                    rho = float(corr_mat[i, j])
-                    if not -1.0 < rho < 1.0:
+                    if (i, j) not in corr_pairs and not np.isclose(
+                        corr_mat[i, j], 0.0, atol=1e-8
+                    ):
                         raise ValueError(
-                            f"correlation[{i},{j}]={rho} must be in (-1, 1)"
+                            f"correlation[{i},{j}]={corr_mat[i, j]:g} must be 0: "
+                            "control.correst restricts this pair"
                         )
-                    theta.append(float(np.arctanh(rho)))
+            for i, j in corr_pairs:
+                rho = float(corr_mat[i, j])
+                if not -1.0 < rho < 1.0:
+                    raise ValueError(
+                        f"correlation[{i},{j}]={rho} must be in (-1, 1)"
+                    )
+                theta.append(float(np.arctanh(rho)))
         theta_arr = np.asarray(theta, dtype=np.float64)
 
         # Parameter names matching MORPModel._build_param_names convention.
@@ -454,9 +467,8 @@ class MORPResults(FitMetricsMixin):
             for j in range(n_categories[d] - 1):
                 names.append(f"tau_{dep_vars[d]}_{j + 1}")
         if not iid:
-            for i in range(n_dims):
-                for j in range(i + 1, n_dims):
-                    names.append(f"corr_{dep_vars[i]}_{dep_vars[j]}")
+            for i, j in morp_corr_pairs(n_dims, control):
+                names.append(f"corr_{dep_vars[i]}_{dep_vars[j]}")
 
         report = build_morp_report(
             theta_arr, None, None, n_beta, n_dims, n_categories, control,

@@ -46,12 +46,17 @@ from scipy.special import ndtr
 
 from pybhatlib.io._data_loader import load_data, used_columns_selector
 from pybhatlib.io._spec_parser import parse_spec
-from pybhatlib.matgradient._radial import newcholparmscaled
 from pybhatlib.mixed._draws import FixtureDrawSource, ScipyHaltonDrawSource
 from pybhatlib.mixed._halt_draws import ExplicitHaltonDrawSource
 from pybhatlib.mixed._engine import DesignData, MixedMSLEstimator, MSLConfig
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline
-from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout, ReportingSpace
+from pybhatlib.mixed._reparam import (
+    EstimationSpace,
+    ParamLayout,
+    ReportingSpace,
+    joint_corr_from_radial,
+    warn_released_corr,
+)
 from pybhatlib.mixed._spec import MixingSpec
 from pybhatlib.models._base import BaseModel
 from pybhatlib.models._fit_diagnostics import baseline_loglikelihoods
@@ -188,6 +193,9 @@ class MNPMixedModel(BaseModel):
             # cross-sectional: one observation per person (Dmask == I).
             self.person_ids = np.arange(self.N)
 
+        if self.control.correst is not None:
+            self._build_spec_layout()      # validates correst's shape early
+
     # ------------------------------------------------------------------
     # engine assembly
     # ------------------------------------------------------------------
@@ -206,9 +214,12 @@ class MNPMixedModel(BaseModel):
             copula=ctrl.copula,
             iid=ctrl.iid,
             fix_location_zero=tuple(ctrl.fix_location_zero),
+            correst=ctrl.correst,
         )
         layout = ParamLayout(
             n_beta=spec.n_beta,
+            # estimated joint pairs only: held (randdiag / iid / copula off)
+            # and correst pairs carry no slot.
             n_rcor=len(spec.active_corr_pairs),
             n_scal=spec.nscale,
             n_lam=spec.numlam,
@@ -261,6 +272,7 @@ class MNPMixedModel(BaseModel):
             scaling=ctrl.scaling,
             iid=ctrl.iid,
             active_corr_pairs=spec.active_corr_pairs,
+            restricted_corr_pairs=spec.restricted_corr_pairs,
             method=ctrl.method,
             direct_corr=isinstance(space, ReportingSpace),
         )
@@ -314,19 +326,13 @@ class MNPMixedModel(BaseModel):
         n_full_rcor = spec.nrndtot * (spec.nrndtot - 1) // 2
         rcor_r = np.zeros(n_full_rcor, dtype=np.float64)
         if layout.n_rcor > 0:
-            # Report the whole joint correlation in vecndup order: fixed pairs
+            # Report the whole joint correlation in vecndup order: held pairs
             # carry the value their zero radial parameter implies (nonzero for
-            # kernel pairs under copula + iid).
-            full_pairs = [(i, j) for i in range(spec.nrndtot)
-                          for j in range(i + 1, spec.nrndtot)]
-            active_theta = np.asarray(theta[sl["rcor"]], dtype=np.float64)
-            full_theta = np.zeros(len(full_pairs), dtype=np.float64)
-            active_pos = {pair: idx for idx, pair in enumerate(spec.active_corr_pairs)}
-            for pos, pair in enumerate(full_pairs):
-                if pair in active_pos:
-                    full_theta[pos] = active_theta[active_pos[pair]]
-            cholall = newcholparmscaled(full_theta, space.scal)
-            omega_joint = np.asarray(cholall).T @ np.asarray(cholall)
+            # kernel pairs under copula + iid); correst pairs are exactly 0.
+            omega_joint = joint_corr_from_radial(
+                theta[sl["rcor"]], spec.active_corr_pairs, spec.nrndtot,
+                restricted_pairs=spec.restricted_corr_pairs, scal=space.scal,
+            )
             rcor_r = vecndup(omega_joint)
         scal_r = np.asarray(rc.wscalrand, dtype=np.float64).reshape(-1)
         if layout.n_kern:
@@ -491,6 +497,15 @@ class MNPMixedModel(BaseModel):
             param_names=self._optimizer_param_names(spec, layout),
         )
         theta_hat = np.asarray(res.x, dtype=np.float64)
+        rc_labels = [self.var_names[int(p)] for p in spec.mixpos]
+        warn_released_corr(
+            theta_hat[layout.slices()["rcor"]], spec,
+            rc_labels + [
+                f"ker[{self.alternatives[d + 1]}-{self.alternatives[0]}]"
+                for d in range(spec.kernel_dim)
+            ],
+            ctrl.scal,
+        )
 
         ll_pi, score = est.simulated_loglik(
             theta_hat, want_grad=True, collect_probabilities=True,

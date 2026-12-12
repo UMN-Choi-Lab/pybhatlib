@@ -19,7 +19,11 @@ from pybhatlib.io._data_loader import load_data
 from pybhatlib.io._spec_parser import parse_spec
 from pybhatlib.models._base import BaseModel
 from pybhatlib.models._fit_diagnostics import ProbabilityCache, baseline_loglikelihoods
-from pybhatlib.models.morp._morp_control import MORPControl
+from pybhatlib.models.morp._morp_control import (
+    MORPControl,
+    morp_corr_pairs,
+    morp_corr_restriction,
+)
 from pybhatlib.models.morp._morp_grad_analytic import morp_analytic_gradient
 from pybhatlib.models.morp._morp_loglik import (
     _per_obs_loglik,
@@ -189,6 +193,13 @@ class MORPModel(BaseModel):
                 print("  Error structure: Independent")
             elif self.control.heteronly:
                 print("  Error structure: Heteroscedastic only")
+            elif morp_corr_restriction(self.n_dims, self.control) is not None:
+                n_act = len(morp_corr_pairs(self.n_dims, self.control))
+                n_all = self.n_dims * (self.n_dims - 1) // 2
+                print(
+                    f"  Error structure: Restricted correlations (correst): "
+                    f"{n_act} of {n_all} estimated, {n_all - n_act} fixed at 0"
+                )
             else:
                 print("  Error structure: Full covariance")
         
@@ -332,6 +343,7 @@ class MORPModel(BaseModel):
         _, thresholds, sigma = _unpack_morp_params(
             theta_hat, self.n_beta, self.n_dims, self.n_categories, self.control
         )
+        self._warn_released_restrictions(theta_hat)
 
         # Extract correlation matrix from sigma
         sd = np.sqrt(np.maximum(np.diag(sigma), 1e-30))
@@ -580,6 +592,38 @@ class MORPModel(BaseModel):
 
         return se_by_method, cov_by_method
 
+    def _warn_released_restrictions(self, theta: np.ndarray) -> None:
+        """Warn when a ``correst`` zero restriction is infeasible at ``theta``.
+
+        GAUSS (``restcholconst``) then clips the implied partial correlation to
+        +/-0.98 and releases the restriction; the same happens here, so the
+        reported correlation at that pair is not zero.
+        """
+        from pybhatlib.models.morp._morp_report import _corr_block_start
+
+        restriction = morp_corr_restriction(self.n_dims, self.control)
+        if restriction is None:
+            return
+        c0 = _corr_block_start(
+            theta, self.n_beta, self.n_dims, self.n_categories, self.control
+        )
+        released = restriction.released_pairs(theta[c0: c0 + restriction.n_free])
+        if released:
+            import warnings
+
+            labels = ", ".join(
+                f"({self.dep_vars[i]}, {self.dep_vars[j]})" for i, j in released
+            )
+            warnings.warn(
+                "correst: the zero restriction on "
+                f"{labels} is not compatible with a positive-definite "
+                "correlation matrix at the estimates and was released (the "
+                "implied partial correlation is clipped to +/-0.98, as in GAUSS "
+                "restcholconst); the reported correlation there is not zero.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+
     def _default_start_values(self) -> np.ndarray:
         """Generate reasonable starting values."""
         theta0 = np.zeros(self.n_params, dtype=np.float64)
@@ -630,11 +674,11 @@ class MORPModel(BaseModel):
                     names.append(f"scale_{self.dep_vars[d]}")
 
             if not self.control.heteronly:
-                for i in range(self.n_dims):
-                    for j in range(i + 1, self.n_dims):
-                        names.append(
-                            f"corr_{self.dep_vars[i]}_{self.dep_vars[j]}"
-                        )
+                # correst: only the estimated correlations carry a slot.
+                for i, j in morp_corr_pairs(self.n_dims, self.control):
+                    names.append(
+                        f"corr_{self.dep_vars[i]}_{self.dep_vars[j]}"
+                    )
 
         # Pad if needed
         while len(names) < self.n_params:

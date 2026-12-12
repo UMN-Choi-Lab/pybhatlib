@@ -48,7 +48,16 @@ class MORPControl:
     iid : bool
         If True, assume independent errors across dimensions.
     correst : NDArray or None
-        Correlation restriction matrix. None means no restrictions.
+        Correlation restriction matrix (GAUSS ``correst``), ``D x D`` over the
+        ordinal outcomes. Off-diagonal 1 = correlation estimated, 0 =
+        correlation fixed at exactly zero; the diagonal must be ones. GAUSS's
+        upper-triangular form (zeros below the diagonal) and a symmetric
+        matrix are both accepted. Only the active correlations are parameters:
+        the matrix is built with the restricted Cholesky (GAUSS
+        ``restcholconst``), so it stays positive definite and the masked
+        correlations are exactly zero. ``None`` (default) estimates every
+        correlation. Cannot be combined with ``iid=True`` or
+        ``heteronly=True``.
     heteronly : bool
         If True, estimate only heteroscedastic errors (no correlations).
     fix_scales : bool
@@ -147,6 +156,15 @@ class MORPControl:
             )
             iid = bool(indep)
 
+        if correst is not None:
+            from pybhatlib.matgradient._restricted import (
+                _check_combination,
+                validate_correst,
+            )
+
+            _check_combination(correst, iid=iid, heteronly=heteronly)
+            validate_correst(correst)
+
         self.iid = iid
         self.correst = correst
         self.heteronly = heteronly
@@ -191,8 +209,12 @@ class MORPControl:
         self.iid = bool(value)
 
     def __repr__(self) -> str:
+        correst = (
+            None if self.correst is None else np.asarray(self.correst).tolist()
+        )
         return (
-            f"MORPControl(iid={self.iid!r}, heteronly={self.heteronly!r}, "
+            f"MORPControl(iid={self.iid!r}, correst={correst!r}, "
+            f"heteronly={self.heteronly!r}, "
             f"fix_scales={self.fix_scales!r}, method={self.method!r}, "
             f"spherical={self.spherical!r}, maxiter={self.maxiter!r}, "
             f"tol={self.tol!r}, optimizer={self.optimizer!r}, "
@@ -249,6 +271,51 @@ def morp_control_replace(ctrl: "MORPControl", **changes: Any) -> "MORPControl":
     current: dict[str, Any] = {f: getattr(ctrl, f) for f in _MORP_CONTROL_FIELDS}
     current.update(changes)
     return MORPControl(**current)
+
+
+def morp_corr_restriction(n_dims: int, control: "MORPControl"):
+    """The :class:`~pybhatlib.matgradient.CorrRestriction` of ``control.correst``.
+
+    ``None`` when no correlation is restricted (``correst`` is ``None`` or all
+    ones). The free correlations use the model's own parameterization:
+    spherical angles (``spherical=True``) or direct ``tanh``.
+
+    Raises
+    ------
+    ValueError
+        If ``correst`` is not a valid ``n_dims x n_dims`` restriction matrix, or
+        is combined with ``iid=True`` / ``heteronly=True``.
+    """
+    from pybhatlib.matgradient._restricted import correst_restriction
+
+    return correst_restriction(
+        getattr(control, "correst", None),
+        n_dims,
+        param="spherical" if getattr(control, "spherical", True) else "tanh",
+        iid=bool(control.iid),
+        heteronly=bool(getattr(control, "heteronly", False)),
+    )
+
+
+def n_morp_corr_params(n_dims: int, control: "MORPControl") -> int:
+    """Number of correlation parameters of the full-covariance MORP block."""
+    restriction = morp_corr_restriction(n_dims, control)
+    if restriction is not None:
+        return restriction.n_free
+    return n_dims * (n_dims - 1) // 2
+
+
+def morp_corr_pairs(n_dims: int, control: "MORPControl") -> list[tuple[int, int]]:
+    """Estimated correlation pairs ``(i, j)``, ``i < j``, in reporting order.
+
+    Row-based upper-triangular order (the ``corr_<i>_<j>`` names and the
+    reported correlation entries); restricted pairs are omitted.
+    """
+    restriction = morp_corr_restriction(n_dims, control)
+    pairs = [(i, j) for i in range(n_dims) for j in range(i + 1, n_dims)]
+    if restriction is None:
+        return pairs
+    return [p for p in pairs if restriction.mask[p]]
 
 
 def morp_control_asdict(ctrl: "MORPControl") -> dict[str, Any]:

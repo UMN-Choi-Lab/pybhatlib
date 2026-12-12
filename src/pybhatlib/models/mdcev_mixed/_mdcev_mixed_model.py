@@ -45,7 +45,11 @@ from pybhatlib.mixed._draws import DrawSource, FixtureDrawSource, ScipyHaltonDra
 from pybhatlib.mixed._halt_draws import ExplicitHaltonDrawSource
 from pybhatlib.mixed._engine import DesignData, MixedMSLEstimator, MSLConfig
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline
-from pybhatlib.mixed._reparam import EstimationSpace, ParamLayout
+from pybhatlib.mixed._reparam import (
+    EstimationSpace,
+    ParamLayout,
+    warn_released_corr,
+)
 from pybhatlib.mixed._spec import MixingSpec
 from pybhatlib.models._base import BaseModel
 from pybhatlib.models._fit_diagnostics import mdcev_constants_loglik
@@ -240,6 +244,8 @@ class MDCEVMixedModel(BaseModel):
         self.nvargam = self.gamma_spec.shape[1]
 
         self._build_design()
+        if self.control.correst is not None:
+            self._build_spec_layout()      # validates correst's shape early
 
     # ------------------------------------------------------------------
     # design tensors
@@ -323,11 +329,13 @@ class MDCEVMixedModel(BaseModel):
             nvargam=self.nvargam,
             randdiag=ctrl.randdiag,
             fix_location_zero=tuple(ctrl.fix_location_zero),
+            correst=ctrl.correst,
         )
         layout = ParamLayout(
             n_beta=spec.n_beta,
             n_gamma=self.nvargam,
-            n_rcor=spec.nrndtcor,
+            # rc correlations less the correst pairs (no slot under randdiag)
+            n_rcor=len(spec.rcor_pairs) if spec.nrndtcor else 0,
             n_kern=1,                      # single MDCEV kernel error scale
             n_scal=spec.nscale,            # nrndcoef random-coefficient scales
             n_lam=spec.numlam,
@@ -438,7 +446,8 @@ class MDCEVMixedModel(BaseModel):
         ``beta`` becomes the sign-reparameterized coefficients; ``gamma`` passes
         through unchanged; the MDCEV kernel scale becomes
         natural sigma via ``exp(log_sigma)``; ``rcor`` becomes the
-        off-diagonal correlation entries (row-based upper-triangular); ``scal``
+        off-diagonal correlation entries (row-based upper-triangular; every
+        pair unless ``randdiag``, ``correst`` pairs at their fixed 0); ``scal``
         the random-coefficient scale (std-dev) vector ``exp(xscalrand)``; and
         ``lam`` the Yeo-Johnson powers ``2 cdlogit(xlam)`` in ``(0, 2)``.
         """
@@ -447,7 +456,7 @@ class MDCEVMixedModel(BaseModel):
 
         beta_r = np.asarray(rc.xmu, dtype=np.float64).reshape(-1)
         gamma_r = np.asarray(theta[sl.get("gamma", slice(0, 0))], dtype=np.float64).reshape(-1)
-        if layout.n_rcor > 0:
+        if spec.nrndtcor > 0:
             rcor_r = vecndup(np.asarray(rc.omegastar, dtype=np.float64))
         else:
             rcor_r = np.zeros(0, dtype=np.float64)
@@ -503,8 +512,7 @@ class MDCEVMixedModel(BaseModel):
         if layout.n_rcor:
             names.extend(
                 f"corr_theta[{rc_names[i]},{rc_names[j]}]"
-                for i in range(spec.nrndcoef)
-                for j in range(i + 1, spec.nrndcoef)
+                for i, j in spec.corr_block_pairs(layout.n_rcor)
             )
         names.append("sig_ker_theta")
         names.extend(f"scale_theta[{nm}]" for nm in rc_names)
@@ -596,6 +604,10 @@ class MDCEVMixedModel(BaseModel):
             param_names=self._optimizer_param_names(spec, layout),
         )
         theta_hat = np.asarray(res.x, dtype=np.float64)
+        warn_released_corr(
+            theta_hat[layout.slices()["rcor"]], spec,
+            [self.var_names[int(p)] for p in spec.mixpos], ctrl.scal,
+        )
         # cache the fitted estimation-space vector for predict / ate / forecast.
         self._fitted_theta = theta_hat
 

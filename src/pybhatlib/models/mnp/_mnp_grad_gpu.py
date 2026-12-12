@@ -24,8 +24,8 @@ from pybhatlib.gradmvn._mvncd_torch import (
     get_compiled_grad_perobs,
     get_compiled_grad_shared,
 )
-from pybhatlib.matgradient._spherical import grad_corr_theta, theta_to_corr
-from pybhatlib.models.mnp._mnp_control import MNPControl
+from pybhatlib.models.mnp._mnp_control import MNPControl, n_mnp_corr_params
+from pybhatlib.models.mnp._mnp_grad_analytic import _kernel_corr_jac
 
 
 def mnp_gradient_gpu(
@@ -85,7 +85,7 @@ def mnp_gradient_gpu(
             n_lambda = n_scale
         else:
             n_scale = max(dim - 1, 0)
-            n_corr = dim * (dim - 1) // 2
+            n_corr = n_mnp_corr_params(dim + 1, control)
             n_lambda = n_scale + n_corr
         lambda_params = theta[idx:idx + n_lambda]
         idx += n_lambda
@@ -115,7 +115,7 @@ def mnp_gradient_gpu(
     corr_jac = None
     if not control.iid and not control.heteronly and n_corr > 0:
         corr_theta = lambda_params[n_scale:n_scale + n_corr]
-        corr_jac = grad_corr_theta(corr_theta, dim)
+        corr_jac = _kernel_corr_jac(corr_theta, dim, control)
 
     Omega_np = None
     Omega_L_np = None
@@ -290,7 +290,7 @@ def _mixture_gradient_gpu(
             n_lambda = n_scale
         else:
             n_scale = max(dim - 1, 0)
-            n_corr = dim * (dim - 1) // 2
+            n_corr = n_mnp_corr_params(dim + 1, control)
             n_lambda = n_scale + n_corr
 
     idx = 0
@@ -321,7 +321,7 @@ def _mixture_gradient_gpu(
     corr_jac = None
     if not control.iid and not control.heteronly and n_corr > 0:
         corr_theta = lambda_params[n_scale:n_scale + n_corr]
-        corr_jac = grad_corr_theta(corr_theta, dim)
+        corr_jac = _kernel_corr_jac(corr_theta, dim, control)
 
     # GAUSS homogeneous form: embed the differenced kernel covariance as
     # covker = blockdiag(0, K) (covker[0,0]=0, K[0,0]=1 pinned). K is the
