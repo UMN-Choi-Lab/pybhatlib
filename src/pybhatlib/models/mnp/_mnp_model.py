@@ -20,7 +20,12 @@ from pybhatlib.io._data_loader import load_data
 from pybhatlib.io._spec_parser import parse_spec
 from pybhatlib.models._base import BaseModel
 from pybhatlib.models._fit_diagnostics import ProbabilityCache, baseline_loglikelihoods
-from pybhatlib.models.mnp._mnp_control import MNPControl
+from pybhatlib.models.mnp._mnp_control import (
+    MNPControl,
+    mnp_corr_pairs,
+    mnp_corr_restriction,
+    n_mnp_corr_params,
+)
 from pybhatlib.models.mnp._mnp_loglik import count_params, mnp_loglik
 from pybhatlib.models.mnp._mnp_results import MNPResults
 
@@ -396,6 +401,14 @@ class MNPModel(BaseModel):
                 print("  Error structure: IID")
             else:
                 print("  Error structure: Flexible covariance")
+                restriction = mnp_corr_restriction(self.n_alts, self.control)
+                if restriction is not None:
+                    n_all = restriction.K * (restriction.K - 1) // 2
+                    print(
+                        f"  Restricted kernel correlations (correst): "
+                        f"{restriction.n_free} of {n_all} estimated, "
+                        f"{n_all - restriction.n_free} fixed at 0"
+                    )
             if self.control.mix:
                 print(f"  Random coefficients: {len(self.ranvar_indices or [])} variables")
             if self.control.nseg > 1:
@@ -472,6 +485,17 @@ class MNPModel(BaseModel):
                     "mixture-of-normals models (nseg > 1) under the "
                     "shared-coefficients parameterization; falling back to "
                     "the CPU path.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                use_gpu = False
+
+            # The batched GPU kernel differences against every non-chosen
+            # alternative; it has no per-observation availability support.
+            if use_gpu and self.avail is not None and np.any(self.avail == 0):
+                warnings.warn(
+                    "GPU-accelerated gradient does not support restricted "
+                    "availability; falling back to the CPU path.",
                     RuntimeWarning,
                     stacklevel=2,
                 )
@@ -580,6 +604,8 @@ class MNPModel(BaseModel):
             theta_hat = result.x
             hess_inv = result.hess_inv
             grad_full = result.grad
+
+        self._warn_released_restrictions(theta_hat)
 
         # MNP-002: compute the true observed Hessian H = ∂²(-Σℓ)/∂θ∂θᵀ via
         # central FD over the gradient when the user requested an SE method
@@ -766,18 +792,23 @@ class MNPModel(BaseModel):
     def predict(self, X_new=None, avail_new=None):
         """Predicted choice probabilities (see :func:`mnp_predict`).
 
-        ``X_new`` defaults to the training design matrix.
+        ``X_new`` defaults to the training design matrix (and ``avail_new``
+        to the training availability).
         """
         from pybhatlib.models.mnp._mnp_forecast import mnp_predict
 
-        X_new = self.X if X_new is None else X_new
+        if X_new is None:
+            X_new = self.X
+            avail_new = self.avail if avail_new is None else avail_new
         return mnp_predict(self._require_results(), X_new, avail_new)
 
     def predict_choice(self, X_new=None, avail_new=None):
         """Most-likely predicted alternative (see :func:`mnp_predict_choice`)."""
         from pybhatlib.models.mnp._mnp_forecast import mnp_predict_choice
 
-        X_new = self.X if X_new is None else X_new
+        if X_new is None:
+            X_new = self.X
+            avail_new = self.avail if avail_new is None else avail_new
         return mnp_predict_choice(self._require_results(), X_new, avail_new)
 
     def ate(self, *, scenarios=None, avail=None, **kwargs):
@@ -799,6 +830,33 @@ class MNPModel(BaseModel):
             **kwargs,
         )
 
+    def _warn_released_restrictions(self, theta: np.ndarray) -> None:
+        """Warn when a ``correst`` restriction could not be imposed at ``theta``.
+
+        As in GAUSS (``restcholconst``), a restricted correlation that cannot be
+        zero for the estimated free correlations is clipped (``|z| = 0.98``) and
+        released, so that pair is not exactly 0 at the estimate.
+        """
+        restriction = mnp_corr_restriction(self.n_alts, self.control)
+        if restriction is None:
+            return
+        c0 = self.n_beta + max(self.n_alts - 2, 0)  # betas, then I-2 free scales
+        released = restriction.released_pairs(theta[c0: c0 + restriction.n_free])
+        if released:
+            dim = self.n_alts - 1
+            kern = [
+                f"{self.alternatives[d + 1]}-{self.alternatives[0]}"
+                for d in range(dim)
+            ]
+            pairs = ", ".join(f"({kern[i]}, {kern[j]})" for i, j in released)
+            warnings.warn(
+                "correst: the restriction of kernel correlation(s) "
+                f"{pairs} to 0 is not feasible at the estimate and was released "
+                "(GAUSS restricted-Cholesky clip); these correlations are not 0.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+
     def _default_start_values(self) -> np.ndarray:
         """Generate reasonable starting values for optimization."""
         theta0 = np.zeros(self.n_params, dtype=np.float64)
@@ -817,7 +875,7 @@ class MNPModel(BaseModel):
             # Correlations: start at moderate positive correlation
             # theta=-0.5 maps (via logistic) to ~0.4 average off-diagonal correlation,
             # similar to GAUSS 0.5*I + 0.5*ones initial correlation structure
-            n_corr = dim * (dim - 1) // 2
+            n_corr = n_mnp_corr_params(self.n_alts, self.control)  # correst
             if not self.control.heteronly and n_corr > 0:
                 theta0[idx:idx + n_corr] = -0.5
                 idx += n_corr
@@ -867,10 +925,9 @@ class MNPModel(BaseModel):
                         ]
             for i in range(dim-1):
                 names.append(f"ker[{self.alternatives[i + 2]}-{self.alternatives[0]}]")
-            if not self.control.heteronly:
-                for i in range(dim):
-                    for j in range(i + 1, dim):
-                        names.append(f"corr[{kernel_names[i]},{kernel_names[j]}]")
+            # correst: only the estimated correlations carry a slot.
+            for i, j in mnp_corr_pairs(self.n_alts, self.control):
+                names.append(f"corr[{kernel_names[i]},{kernel_names[j]}]")
 
         if self.control.mix and self.ranvar_indices is not None:
             names.extend(self._random_optimizer_names())
@@ -955,9 +1012,9 @@ class MNPModel(BaseModel):
             if not self.control.heteronly:
                 with np.errstate(divide="ignore", invalid="ignore"):
                     Corr = Lambda / np.outer(scales, scales)
-                for i in range(dim):
-                    for j in range(i + 1, dim):
-                        report.append(float(Corr[i, j]))
+                # correst: restricted pairs are fixed at 0 and not reported.
+                for i, j in mnp_corr_pairs(self.n_alts, self.control):
+                    report.append(float(Corr[i, j]))
 
             # All (I-1) kernel scales. scale01 is the pinned literal 1.0;
             # scale02.. are the free scales sqrt(K[i,i]).
@@ -1065,7 +1122,7 @@ class MNPModel(BaseModel):
             theta_idx += n_free_scale  # advance past free scales
 
             # --- Parker (correlations) in theta-space ---
-            n_corr = dim * (dim - 1) // 2 if not self.control.heteronly else 0
+            n_corr = n_mnp_corr_params(self.n_alts, self.control)
             parker_theta_start = theta_idx
             theta_idx += n_corr
 
@@ -1141,10 +1198,8 @@ class MNPModel(BaseModel):
                 for d in range(dim)
             ]
 
-            if not self.control.heteronly:
-                for i in range(dim):
-                    for j in range(i + 1, dim):
-                        names.append(f"corr[{kernel_names[i]},{kernel_names[j]}]")
+            for i, j in mnp_corr_pairs(self.n_alts, self.control):
+                names.append(f"corr[{kernel_names[i]},{kernel_names[j]}]")
 
             for i, kernel_name in enumerate(kernel_names):
                 fixed = " (fixed)" if i == 0 and self.control.scaling == "first" else ""
@@ -1600,7 +1655,7 @@ class MNPModel(BaseModel):
         # ------------------------------------------------------------------
         if not self.control.iid and self.control.scaling == "first":
             dim = self.n_alts - 1
-            n_corr = dim * (dim - 1) // 2 if not self.control.heteronly else 0
+            n_corr = n_mnp_corr_params(self.n_alts, self.control)
             scale01_ri = self.n_beta + n_corr
             if scale01_ri < len(se):
                 se[scale01_ri] = np.nan
@@ -1630,7 +1685,7 @@ class MNPModel(BaseModel):
                                 if name == "segunpar" or name.startswith("segunpar_s"))
             report_names = self._build_report_names()
             dim = self.n_alts - 1
-            n_corr = dim * (dim - 1) // 2 if not self.control.heteronly else 0
+            n_corr = n_mnp_corr_params(self.n_alts, self.control)
             scale_start = self.n_beta + n_corr
             for theta_idx, ri in theta_to_report.items():
                 if ri is None:

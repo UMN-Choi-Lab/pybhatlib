@@ -52,7 +52,12 @@ from pybhatlib.matgradient._radial import gnewcholparmcorscaled
 from pybhatlib.mixed._draws import DrawSource
 from pybhatlib.mixed._kernel import KernelObsResult, MixedKernel
 from pybhatlib.mixed._rc_pipeline import RandomCoefPipeline, RealizationCache
-from pybhatlib.mixed._reparam import ParamLayout, ParamSpace, RCState
+from pybhatlib.mixed._reparam import (
+    ParamLayout,
+    ParamSpace,
+    RCState,
+    joint_corr_radial_grad,
+)
 from pybhatlib.vecup._panel import PanelIndex
 
 
@@ -473,11 +478,15 @@ class MixedMSLEstimator:
             drcor = self._joint_corr_score(kev, cache, rc, kst, df1_A)
         elif layout.n_rcor > 0:
             # cross-sectional / non-joint: theta_rcor -> chol -> f1rand.
+            # ``gtempstar`` (d rc corr / d rcor, (n_rcor, ncorr)) is square
+            # unless ``correst`` removes rc pairs; the space emits it only when
+            # every parameterized pair lies in the rc block.
             ncorr_rc = jac.df1randdx11chol.shape[1]
-            if ncorr_rc == layout.n_rcor:
+            gtemp = rc.gtempstar
+            if gtemp is not None and np.shape(gtemp) == (layout.n_rcor, ncorr_rc):
                 dx11 = np.einsum("qkr,qr->qk", jac.df1randdx11chol, df1)   # (Q, ncorr)
                 gchol = gcholeskycor(rc.omegastar)                        # (ncorr, ncorr)
-                chain = np.asarray(rc.gtempstar, dtype=np.float64) @ np.linalg.inv(gchol)
+                chain = np.asarray(gtemp, dtype=np.float64) @ np.linalg.inv(gchol)
                 drcor = dx11 @ chain.T                                    # (Q, n_rcor)
             else:
                 # A joint layout (rc + kernel correlation slots) whose kernel
@@ -583,6 +592,9 @@ class MixedMSLEstimator:
         nrndtot = omega_full.shape[0]
         n_free = nrndtot * (nrndtot - 1) // 2
 
+        if getattr(self.spec, "restricted_corr_pairs", ()):
+            return self._restricted_corr_score(kev, jac, omega_full, df1_A)
+
         active_pairs = tuple(self.spec.active_corr_pairs)
         if (not self.spec.copula and active_pairs
             and len(active_pairs) != layout.n_rcor
@@ -617,15 +629,21 @@ class MixedMSLEstimator:
                 out[:, [active_pairs.index(pair) for pair in rc_pairs]] = rc_corr @ grc.T
             return out
 
-        if n_free != layout.n_rcor:  # defensive: full-correlation layout
+        # A reduced copula layout (iid / randdiag) embeds its active entries
+        # into the full joint vector (zeros elsewhere) before the radial
+        # Cholesky, so the full-layout chain below holds at that point; keep
+        # only the active columns at the end.
+        reduced = n_free != layout.n_rcor
+        if reduced and len(active_pairs) != layout.n_rcor:  # defensive
             return np.zeros((Q, layout.n_rcor), dtype=np.float64)
 
         # (1) kernel's direct joint-correlation gradient (errbeta3 fixed).
         total = np.array(kev.dlogp_domega, dtype=np.float64)          # (Q, n_free)
 
-        # (2)+(3) x11chol-routed contributions into the RC sub-block.
+        # (2)+(3) x11chol-routed contributions into the RC sub-block
+        # (randdiag pins x11chol = I, so there is no such route).
         ncorr_rc = jac.df1randdx11chol.shape[1]
-        if ncorr_rc > 0:
+        if ncorr_rc > 0 and not self.spec.randdiag:
             chol_cot = (
                 np.einsum("qkr,qr->qk", jac.df1randdx11chol, df1_A)
                 + np.einsum("qkr,qr->qk", jac.gerrbeta3dx11chol, kev.dlogp_drc)
@@ -641,29 +659,93 @@ class MixedMSLEstimator:
         # single radial chain: d lnP / d(rcor) = grad1 @ (d lnP / d corr).
         # grad1[p, j] = d corr_offdiag[j] / d theta_p.
         grad1, _grad2 = gnewcholparmcorscaled(omega_full, scal)      # (n_free, n_free)
-        drcor = np.einsum("pj,qj->qp", grad1, total)                 # (Q, n_rcor)
+        drcor = np.einsum("pj,qj->qp", grad1, total)                 # (Q, n_free)
+        if reduced:
+            full_pairs = [(p, q) for p in range(nrndtot)
+                          for q in range(p + 1, nrndtot)]
+            full_pos = {pair: idx for idx, pair in enumerate(full_pairs)}
+            drcor = drcor[:, [full_pos[pair] for pair in active_pairs]]
         return drcor
 
-    def _compute_inactive_rcor(self) -> tuple[int, ...]:
-        """Inactive columns of a FULL joint ``rcor`` block, in ``vecndup`` order.
+    @property
+    def n_free_params(self) -> int:
+        """Parameters the optimizer actually moves: ``n_theta`` minus masked
+        joint-correlation pairs and the YJ lambdas of non-YJ coefficients.
+        Pairs a ``correst`` restriction fixes at zero carry no ``theta`` slot,
+        so they are already outside ``n_theta``."""
+        n_fixed_lam = int(np.sum(np.asarray(self.spec.actlam) == 0))
+        return int(self.layout.n_theta - len(self._inactive_rcor) - n_fixed_lam)
 
-        Empty unless the layout carries every off-diagonal pair of the joint
-        ``omegastar`` (``n_rcor == nrndtot*(nrndtot-1)//2``) while the spec marks
-        only a subset active (``MixingSpec.active_corr_pairs``). Reduced layouts
-        (MNPMixed) already drop inactive pairs, so nothing is masked there.
+    def _restricted_corr_score(
+        self,
+        kev: KernelObsResult,
+        jac: Any,
+        omega_full: NDArray,
+        df1_A: NDArray,
+    ) -> NDArray:
+        """:meth:`_joint_corr_score` under a ``correst`` restriction.
+
+        The ``rcor`` block holds the radial parameters of
+        ``MixingSpec.corr_block_pairs`` (every non-restricted pair for MORP, the
+        active pairs for MNPMixed); the restricted pairs are fixed at zero by
+        the GAUSS restricted Cholesky. The ``d lnP / d omegastar``
+        contributions -- the kernel's direct ``dlogp_domega`` plus the
+        ``x11chol``-routed utility and copula paths on the rc sub-block -- are
+        accumulated over the full joint off-diagonal, each correlation entry
+        treated as free, then chained once through
+        ``grestcholunconstcorscaled`` (GAUSS ``gnewsdoubstar @
+        gnewcholparmcorscaled``), whose restricted columns are zero.
+        """
+        spec = self.spec
+        layout = self.layout
+        k = spec.nrndcoef
+        nrndtot = omega_full.shape[0]
+        pairs = spec.corr_block_pairs(layout.n_rcor)
+
+        total = np.array(kev.dlogp_domega, dtype=np.float64)          # (Q, n_offdiag)
+        ncorr_rc = jac.df1randdx11chol.shape[1]
+        if ncorr_rc > 0 and not spec.randdiag:
+            chol_cot = (
+                np.einsum("qkr,qr->qk", jac.df1randdx11chol, df1_A)
+                + np.einsum("qkr,qr->qk", jac.gerrbeta3dx11chol, kev.dlogp_drc)
+            )
+            omega_sub = omega_full[:k, :k]
+            subcorr_cot = chol_cot @ np.linalg.inv(gcholeskycor(omega_sub)).T
+            total[:, self._sub_to_full_offdiag(k, nrndtot)] += subcorr_cot
+
+        # grad[p, j] = d corr_offdiag[j] / d theta_p over the layout's params.
+        grad = joint_corr_radial_grad(
+            omega_full, pairs,
+            restricted_pairs=spec.restricted_corr_pairs, scal=self.config.scal,
+        )
+        return total @ grad.T                                          # (Q, n_rcor)
+
+    def _compute_inactive_rcor(self) -> tuple[int, ...]:
+        """Inactive columns of a FULL joint ``rcor`` block.
+
+        Empty unless the layout carries every parameterized off-diagonal pair
+        of the joint ``omegastar`` (``MixingSpec.rcor_pairs``: all pairs, less
+        those a ``correst`` restriction fixes at zero, in ``vecndup`` order)
+        while the spec marks only a subset active
+        (``MixingSpec.active_corr_pairs``); the others are held at zero. Reduced
+        layouts (MNPMixed) already drop inactive pairs, so nothing is masked
+        there.
         """
         spec = self.spec
         layout = self.layout
         nrndtot = int(getattr(spec, "nrndtot", 0))
-        n_free = nrndtot * (nrndtot - 1) // 2
+        restricted = set(getattr(spec, "restricted_corr_pairs", ()) or ())
+        pairs = [(p, q) for p in range(nrndtot) for q in range(p + 1, nrndtot)
+                 if (p, q) not in restricted]
         active = tuple(getattr(spec, "active_corr_pairs", ()) or ())
-        if layout.n_rcor == 0 or layout.n_rcor != n_free or not active:
+        if layout.n_rcor == 0 or layout.n_rcor != len(pairs):
             return ()
-        if len(active) >= n_free:
+        # An empty active set masks every pair only when the spec declares
+        # joint (kernel) pairs; otherwise it carries no activity information.
+        if not active and nrndtot == int(getattr(spec, "nrndcoef", nrndtot)):
             return ()
         active_set = set(active)
-        full = [(p, q) for p in range(nrndtot) for q in range(p + 1, nrndtot)]
-        return tuple(i for i, pair in enumerate(full) if pair not in active_set)
+        return tuple(i for i, pair in enumerate(pairs) if pair not in active_set)
 
     @staticmethod
     def _sub_to_full_offdiag(k: int, nrndtot: int) -> list[int]:

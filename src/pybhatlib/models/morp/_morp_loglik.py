@@ -23,7 +23,11 @@ from pybhatlib.models._fit_diagnostics import record_probabilities, pause_probab
 from pybhatlib.backend._array_api import get_backend
 from pybhatlib.gradmvn._mvncd import mvncd_rect
 from pybhatlib.matgradient._spherical import theta_to_corr
-from pybhatlib.models.morp._morp_control import MORPControl
+from pybhatlib.models.morp._morp_control import (
+    MORPControl,
+    morp_corr_restriction,
+    n_morp_corr_params,
+)
 from pybhatlib.models.morp._morp_grad_analytic import morp_analytic_gradient
 from pybhatlib.utils._safe_reparam import safe_exp
 
@@ -231,11 +235,16 @@ def _unpack_morp_params(
                 scales[d] = safe_exp(theta[idx])
                 idx += 1
 
-        n_corr = n_dims * (n_dims - 1) // 2
+        n_corr = n_morp_corr_params(n_dims, control)
+        restriction = morp_corr_restriction(n_dims, control)
         if n_corr > 0:
             corr_theta = theta[idx: idx + n_corr]
             idx += n_corr
-            if control.spherical:
+            if restriction is not None:
+                # correst: only the active correlations are parameters; the
+                # restricted Cholesky keeps the masked ones exactly zero.
+                corr = restriction.corr(corr_theta)
+            elif control.spherical:
                 corr = theta_to_corr(corr_theta, n_dims)
             else:
                 # Direct parameterization via tanh
@@ -275,7 +284,7 @@ def count_morp_params(
         else:
             if not getattr(control, "fix_scales", False):
                 n += n_dims - 1  # scale params
-            n += n_dims * (n_dims - 1) // 2  # correlation params
+            n += n_morp_corr_params(n_dims, control)  # correlation params
 
     return n
 

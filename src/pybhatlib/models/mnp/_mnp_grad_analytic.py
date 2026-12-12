@@ -51,7 +51,11 @@ from pybhatlib.gradmvn._mvncd_grad_analytic import (
 )
 from pybhatlib.gradmvn._mvncd_grad_ovus import mvncd_grad_ovus_analytic
 from pybhatlib.matgradient._spherical import grad_corr_theta, theta_to_corr
-from pybhatlib.models.mnp._mnp_control import MNPControl
+from pybhatlib.models.mnp._mnp_control import (
+    MNPControl,
+    mnp_corr_restriction,
+    n_mnp_corr_params,
+)
 from pybhatlib.models._mnp_scaling import kernel_scales, kernel_scale_jacobian
 
 
@@ -126,7 +130,7 @@ def mnp_analytic_gradient(
         if control.heteronly:
             n_lambda = n_scale
         else:
-            n_corr = dim_lambda * (dim_lambda - 1) // 2
+            n_corr = n_mnp_corr_params(dim_lambda + 1, control)
             n_lambda = n_scale + n_corr
         lambda_params = theta[idx:idx + n_lambda]
         idx += n_lambda
@@ -158,7 +162,7 @@ def mnp_analytic_gradient(
     corr_jac = None
     if not control.iid and not control.heteronly and n_corr > 0:
         corr_theta = lambda_params[n_scale:n_scale + n_corr]
-        corr_jac = grad_corr_theta(corr_theta, dim_lambda)
+        corr_jac = _kernel_corr_jac(corr_theta, dim_lambda, control)
 
     # ---- Pre-compute shared quantities outside the loop ----
     need_sigma_chain = (not control.iid) or (control.mix and Omega is not None)
@@ -265,7 +269,7 @@ def mnp_per_obs_scores(
         if control.heteronly:
             n_lambda = n_scale
         else:
-            n_corr = dim_lambda * (dim_lambda - 1) // 2
+            n_corr = n_mnp_corr_params(dim_lambda + 1, control)
             n_lambda = n_scale + n_corr
         lambda_params = theta[idx:idx + n_lambda]
         idx += n_lambda
@@ -295,7 +299,7 @@ def mnp_per_obs_scores(
     corr_jac = None
     if not control.iid and not control.heteronly and n_corr > 0:
         corr_theta = lambda_params[n_scale:n_scale + n_corr]
-        corr_jac = grad_corr_theta(corr_theta, dim_lambda)
+        corr_jac = _kernel_corr_jac(corr_theta, dim_lambda, control)
 
     has_random_coeff = control.mix and Omega is not None
     need_sigma_chain = (not control.iid) or has_random_coeff
@@ -455,7 +459,7 @@ def _mixture_analytic_gradient(
         if control.heteronly:
             n_lambda = n_scale
         else:
-            n_corr = dim_lambda * (dim_lambda - 1) // 2
+            n_corr = n_mnp_corr_params(dim_lambda + 1, control)
             n_lambda = n_scale + n_corr
 
     n_rand = 0
@@ -545,7 +549,7 @@ def _mixture_analytic_gradient(
     corr_jac = None
     if not control.iid and not control.heteronly and n_corr > 0:
         corr_theta = lambda_params[n_scale:n_scale + n_corr]
-        corr_jac = grad_corr_theta(corr_theta, dim_lambda)
+        corr_jac = _kernel_corr_jac(corr_theta, dim_lambda, control)
 
     # GAUSS homogeneous form: covker = blockdiag(0, K) (covker[0,0] = 0,
     # K[0,0] pinned). Built ALWAYS (incl. IID) so Lambda_diff matches forward.
@@ -1378,8 +1382,9 @@ def _build_lambda_components(
     ``_mnp_loglik._build_lambda``): the first differenced variance ``K[0,0]``
     is PINNED to 1, so ``scales = [1.0] + exp(free_log_scales)`` (length
     ``dim``, first entry literally 1.0), and there are only ``dim - 1`` FREE
-    scale parameters. The number of correlations is ``dim*(dim-1)//2``
-    (unchanged). ``K = W1 @ corr @ W1`` with ``W1 = diag(scales)``.
+    scale parameters. The number of correlations is ``dim*(dim-1)//2``, less
+    the pairs ``correst`` restricts to 0. ``K = W1 @ corr @ W1`` with
+    ``W1 = diag(scales)``.
 
     The returned ``K`` is the (I-1)x(I-1) DIFFERENCED kernel (NOT the old
     floor ``Lambda + eye``). Callers embed it via ``covker = blockdiag(0, K)``.
@@ -1403,16 +1408,33 @@ def _build_lambda_components(
         K = np.diag(scales ** 2)
         return K, scales, None
 
-    n_corr = dim * (dim - 1) // 2
+    n_corr = n_mnp_corr_params(dim + 1, control)
     if n_corr > 0 and len(lambda_params) > n_scale:
         corr_theta = lambda_params[n_scale:n_scale + n_corr]
-        corr = theta_to_corr(corr_theta, dim)
+        restriction = mnp_corr_restriction(dim + 1, control)
+        if restriction is not None:
+            corr = restriction.corr(corr_theta)
+        else:
+            corr = theta_to_corr(corr_theta, dim)
     else:
         corr = np.eye(dim, dtype=np.float64)
 
     W1 = np.diag(scales)
     K = W1 @ corr @ W1
     return K, scales, corr
+
+
+def _kernel_corr_jac(corr_theta: NDArray, dim: int, control: MNPControl) -> NDArray:
+    """Jacobian ``d corr_upper / d corr_theta`` of the differenced kernel.
+
+    Shape ``(n_corr, dim*(dim+1)//2)`` (upper triangle incl. diagonal,
+    row-based). With ``correst`` the rows are the active correlation
+    parameters only (GAUSS ``grestchol*cor`` chain).
+    """
+    restriction = mnp_corr_restriction(dim + 1, control)
+    if restriction is not None:
+        return restriction.corr_jac(corr_theta)[1]
+    return grad_corr_theta(corr_theta, dim)
 
 
 def _build_omega_components(

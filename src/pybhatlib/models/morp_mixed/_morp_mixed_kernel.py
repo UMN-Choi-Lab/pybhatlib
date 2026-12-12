@@ -93,18 +93,22 @@ No module-level mutable state; ``xp`` is accepted for backend parity
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.special import ndtr
 
 from pybhatlib.gradmvn._pdfrectn import gradpdfrectn, pdfrectn
-from pybhatlib.matgradient._corr_chol import matndupdiagonefull
-from pybhatlib.matgradient._radial import newcholparmscaled
 from pybhatlib.mixed._copula import condition, gcondnewcov, gcondnewmean
 from pybhatlib.mixed._kernel import KernelObsResult
-from pybhatlib.mixed._reparam import thresh_reparam
+from pybhatlib.mixed._reparam import (
+    corr_block_pairs,
+    joint_corr_from_radial,
+    joint_corr_from_reported,
+    thresh_reparam,
+)
+from pybhatlib.mixed._spec import _correst_pairs
 from pybhatlib.utils._logistic import cdlogit, pdlogit
 from pybhatlib.vecup._yj import gradmeanyj, gyjnonp, yjnonp
 
@@ -217,9 +221,33 @@ class RectMvncdKernel:
         ``2 * cdlogit``).  ``True`` is the reporting (``lpr1``) space matching
         :class:`~pybhatlib.mixed._reparam.ReportingSpace`: the ``thresh`` block
         *is* the ordered cut points, the ``rcor`` block *is* the off-diagonal
-        joint correlation (mapped through ``matndupdiagonefull``) and the
+        joint correlation (rebuilt as in
+        :class:`~pybhatlib.mixed._reparam.ReportingSpace`) and the
         ``kernlam`` block *is* the Yeo-Johnson power in ``(0, 2)`` directly.  The
         reporting path is gradient-free (used only for prediction / ATE).
+    iid : bool, default False
+        Ordinal kernel errors independent (GAUSS ``_indep``). The estimator
+        holds the ordinal-kernel radial parameters at zero
+        (``MixingSpec.active_corr_pairs``); the kernel itself uses the joint
+        ``omegastar`` as given.
+    correst : array-like, optional
+        GAUSS ``correst`` of the joint correlation (``(nrndtot, nrndtot)``) or
+        of its ordinal block (``(nord, nord)``): ``0`` entries are fixed at
+        exactly zero by the restricted Cholesky of the joint correlation, and
+        the ``rcor`` block then holds only the remaining pairs
+        (``MixingSpec.rcor_pairs``). Upper-triangular or symmetric. Ordinal
+        pairs cannot be restricted with ``iid=True``. Mutually exclusive with
+        ``restricted_corr_pairs``.
+    method : str, default "me"
+        MVNCD rectangle method.
+    active_corr_pairs : sequence of (int, int), optional
+        Estimated joint pairs (``MixingSpec.active_corr_pairs``); the reporting
+        path rebuilds the joint correlation from these entries, the restricted
+        zeros and the held pairs' zero Cholesky entries, as
+        :class:`~pybhatlib.mixed._reparam.ReportingSpace` does. ``None`` treats
+        every non-restricted pair as estimated.
+    restricted_corr_pairs : sequence of (int, int), optional
+        Joint pairs fixed at zero (``MixingSpec.restricted_corr_pairs``).
 
     Attributes
     ----------
@@ -241,6 +269,8 @@ class RectMvncdKernel:
         iid: bool = False,
         correst: Optional[NDArray] = None,
         method: str = "me",
+        active_corr_pairs: Optional[Sequence[tuple[int, int]]] = None,
+        restricted_corr_pairs: Optional[Sequence[tuple[int, int]]] = None,
     ) -> None:
         if nord < 1:
             raise ValueError(f"nord must be >= 1, got {nord}")
@@ -271,18 +301,23 @@ class RectMvncdKernel:
         self.reporting: bool = bool(reporting)
         self.iid: bool = bool(iid)
         self.method: str = str(method).lower()
-        if correst is not None:
-            mask = np.asarray(correst, dtype=bool)
-            if mask.shape != (nord, nord):
-                raise ValueError(
-                    f"correst must have shape {(nord, nord)}, got {mask.shape}"
-                )
-            if not np.array_equal(mask, mask.T) or not np.all(np.diag(mask)):
-                raise ValueError("correst must be symmetric with a true diagonal")
-            self.correst: Optional[NDArray] = mask
-        else:
-            self.correst = None
         self.nrndtot: int = int(nrndcoef) + int(nord)
+        # Joint-correlation pair sets (MixingSpec.active_corr_pairs /
+        # restricted_corr_pairs); a standalone kernel derives the restricted
+        # pairs from ``correst`` and treats every other pair as estimated.
+        if restricted_corr_pairs is None:
+            restricted_corr_pairs = _correst_pairs(
+                correst, self.nrndcoef, self.nord, iid=self.iid
+            )
+        elif correst is not None:
+            raise ValueError("pass correst or restricted_corr_pairs, not both")
+        self.restricted_corr_pairs: tuple[tuple[int, int], ...] = tuple(
+            (int(i), int(j)) for i, j in restricted_corr_pairs
+        )
+        self.active_corr_pairs: Optional[tuple[tuple[int, int], ...]] = (
+            None if active_corr_pairs is None
+            else tuple((int(i), int(j)) for i, j in active_corr_pairs)
+        )
         # per-dimension global offset of the threshold sub-block in ``tau``.
         offs = [0]
         for m in self.numthresh:
@@ -356,7 +391,13 @@ class RectMvncdKernel:
             if layout.n_rcor == 0 and self.nrndtot > 1:
                 omegastar = np.eye(self.nrndtot, dtype=np.float64)
             elif self.nrndtot > 1:
-                omegastar = matndupdiagonefull(xrand)
+                # Same rebuild as ReportingSpace: estimated entries, restricted
+                # zeros, held pairs at their implied value.
+                omegastar = joint_corr_from_reported(
+                    xrand, self._block_pairs(xrand), self.nrndtot,
+                    active_pairs=self.active_corr_pairs,
+                    restricted_pairs=self.restricted_corr_pairs,
+                )
             else:  # single random element -> unit correlation
                 omegastar = np.ones((self.nrndtot, self.nrndtot), dtype=np.float64)
             kernlam = None
@@ -377,8 +418,12 @@ class RectMvncdKernel:
         if layout.n_rcor == 0 and self.nrndtot > 1:
             omegastar = np.eye(self.nrndtot, dtype=np.float64)
         elif self.nrndtot > 1:
-            cholall = newcholparmscaled(xrand, self.scal)
-            omegastar = np.asarray(cholall).T @ np.asarray(cholall)
+            # Radial Cholesky (newcholparmscaled); under correst the GAUSS
+            # restricted Cholesky, whose restricted pairs are exactly 0.
+            omegastar = joint_corr_from_radial(
+                xrand, self._block_pairs(xrand), self.nrndtot,
+                restricted_pairs=self.restricted_corr_pairs, scal=self.scal,
+            )
         else:  # single random element -> unit correlation
             omegastar = np.ones((self.nrndtot, self.nrndtot), dtype=np.float64)
 
@@ -390,6 +435,14 @@ class RectMvncdKernel:
             xlamker = np.clip(2.0 * cdlogit(kernlam), _LAM_EPS, 2.0 - _LAM_EPS)
 
         return self.state_from_parts(omegastar, tau, dtau, xlamker, kernlam, xp=xp)
+
+    def _block_pairs(self, xrand: NDArray) -> tuple[tuple[int, int], ...]:
+        """Joint pairs carried by the ``rcor`` block ``xrand``."""
+        return corr_block_pairs(
+            np.asarray(xrand).size, self.nrndtot,
+            active_pairs=self.active_corr_pairs,
+            restricted_pairs=self.restricted_corr_pairs,
+        )
 
     # ------------------------------------------------------------------
     def state_from_parts(
@@ -430,18 +483,14 @@ class RectMvncdKernel:
         """
         if xp is None:
             xp = np
-        omegastar = np.asarray(omegastar, dtype=np.float64)
+        # ``omegastar`` is used as given: ``iid`` / ``correst`` are imposed on
+        # the parameters (pairs held at zero / restricted Cholesky), never by
+        # overwriting blocks here, which would break both positive
+        # definiteness and the correlation gradient chain.
+        omegastar = np.array(omegastar, dtype=np.float64, copy=True)
         k = self.nrndcoef
         nord = self.nord
         nrndtot = self.nrndtot
-        ordinal = omegastar[k:, k:].copy()
-        if self.iid:
-            ordinal = np.eye(nord, dtype=np.float64)
-        elif self.correst is not None:
-            ordinal = np.where(self.correst, ordinal, 0.0)
-            np.fill_diagonal(ordinal, 1.0)
-        omegastar = omegastar.copy()
-        omegastar[k:, k:] = ordinal
         tau = np.asarray(tau, dtype=np.float64).ravel()
         dtau = np.asarray(dtau, dtype=np.float64)
 
@@ -739,11 +788,11 @@ class RectMvncdKernel:
         # Copula off: the kernel covariance is the unconditional ordinal block
         # ``omegastar[k:, k:]`` itself, so ``d lnP / d omega_{k+a, k+b}`` is the
         # ``gcov`` vech cotangent (off-diagonal doubling already applied) at the
-        # matching position. Only pairs that actually feed ``xi2subq`` are
-        # emitted: ``iid`` forces the identity and ``correst`` zeroes masked
-        # pairs, so their thetas must not receive a gradient.
+        # matching position, for every ordinal pair. Held (``iid``) pairs are
+        # masked by the estimator; restricted (``correst``) pairs are chained
+        # through the restricted Cholesky.
         uncond_pairs: list[tuple[int, int]] = []
-        if dlogp_domega is not None and not self.copula and not self.iid:
+        if dlogp_domega is not None and not self.copula:
             full_pos = {
                 pair: idx for idx, pair in enumerate(
                     (p, q) for p in range(nrndtot) for q in range(p + 1, nrndtot)
@@ -756,10 +805,9 @@ class RectMvncdKernel:
             }
             for a in range(nord):
                 for b in range(a + 1, nord):
-                    if self.correst is None or bool(self.correst[a, b]):
-                        uncond_pairs.append(
-                            (full_pos[(k + a, k + b)], vech_pos[(a, b)])
-                        )
+                    uncond_pairs.append(
+                        (full_pos[(k + a, k + b)], vech_pos[(a, b)])
+                    )
 
         zero_seed = 0.0
         regions = self._obs_regions(obs, y_ord, tau)

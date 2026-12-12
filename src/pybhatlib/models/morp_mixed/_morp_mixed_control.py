@@ -54,6 +54,25 @@ class MORPMixedControl:
         ordinal kernel errors, adding an ``nord``-parameter ``kernlam`` block
         that trails the vector.  If ``False`` (GAUSS ``_normker = 1``; default)
         the kernel errors are standard normal and there is no ``kernlam`` block.
+    iid : bool
+        If ``True`` (GAUSS ``_indep``) the ordinal-kernel radial correlation
+        parameters are held at zero (``MixingSpec.active_corr_pairs``), so the
+        ordinal kernel errors are independent given the random coefficients.
+        Default ``False``.
+    correst : array-like or None
+        GAUSS ``correst`` restricting correlations of the joint
+        (random-coefficient + ordinal-kernel) correlation matrix to zero: ``1``
+        estimates a correlation, ``0`` fixes it at exactly zero through the
+        restricted Cholesky (GAUSS ``restcholconst``). Shape
+        ``(nrndcoef + nord, nrndcoef + nord)`` for the joint matrix (random
+        coefficients in ``normvar``, ``logvar``, ``yjvar`` order, then the
+        ordinal dimensions in ``dep_vars`` order) or ``(nord, nord)`` for the
+        ordinal block only. Upper-triangular (GAUSS) or symmetric; the strict
+        upper triangle defines the restriction and the diagonal must be ones.
+        Restricted pairs are removed from the parameter vector. ``None``
+        (default) restricts nothing. Ordinal pairs cannot be restricted with
+        ``iid=True``. If a restriction cannot be met at the estimate it is
+        released (GAUSS clip) and a ``RuntimeWarning`` is issued.
     scaling : {"none"}
         Kernel-scale reparameterization.  MORP fixes ``wker = ones`` (GAUSS
         line 617), so there is no free kernel-scale block (``"none"`` only).
@@ -164,3 +183,9 @@ class MORPMixedControl:
         from pybhatlib.mixed._draws import _validate_draw_method
 
         _validate_draw_method(self.draw_method)
+        if self.correst is not None:
+            # Format only: the shape and the iid check need the model's
+            # dimensions (MixingSpec.from_var_names, at model construction).
+            from pybhatlib.matgradient._restricted import validate_correst
+
+            validate_correst(self.correst)

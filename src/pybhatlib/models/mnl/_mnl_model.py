@@ -293,18 +293,23 @@ class MNLModel(BaseModel):
     def predict(self, X_new=None, avail_new=None):
         """Predicted choice probabilities (see :func:`mnl_predict`).
 
-        ``X_new`` defaults to the training design matrix.
+        ``X_new`` defaults to the training design matrix (and ``avail_new``
+        to the training availability).
         """
         from pybhatlib.models.mnl._mnl_forecast import mnl_predict
 
-        X_new = self.X if X_new is None else X_new
+        if X_new is None:
+            X_new = self.X
+            avail_new = self.avail if avail_new is None else avail_new
         return mnl_predict(self._require_results(), X_new, avail_new)
 
     def predict_choice(self, X_new=None, avail_new=None):
         """Most-likely predicted alternative (see :func:`mnl_predict_choice`)."""
         from pybhatlib.models.mnl._mnl_forecast import mnl_predict_choice
 
-        X_new = self.X if X_new is None else X_new
+        if X_new is None:
+            X_new = self.X
+            avail_new = self.avail if avail_new is None else avail_new
         return mnl_predict_choice(self._require_results(), X_new, avail_new)
 
     def ate(self, *, scenarios=None, avail=None, alternative_names=None, **kwargs):

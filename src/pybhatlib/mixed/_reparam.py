@@ -41,6 +41,10 @@ from pybhatlib.matgradient._radial import (
     gnewcholparmcorscaled,
     newcholparmscaled,
 )
+from pybhatlib.matgradient._restricted import (
+    CorrRestriction,
+    grestcholunconstcorscaled,
+)
 from pybhatlib.utils._logistic import cdlogit, gradlogitmod, logitmod, pdlogit
 from pybhatlib.utils._safe_reparam import (
     nearest_pd_correlation,
@@ -625,6 +629,338 @@ def _reparam_xmu(
     return xmu, dxmudxmu1
 
 
+def joint_corr_from_active(
+    corr: NDArray, active_pairs: Sequence[tuple[int, int]], n: int
+) -> NDArray:
+    """Joint correlation matrix implied by its reported active entries.
+
+    Estimation fixes the radial parameter of every inactive pair at zero, which
+    makes that entry of the upper Cholesky factor ``L`` zero (the inactive
+    correlation itself is generally nonzero). Given the active correlations,
+    ``L`` follows by forward substitution, row by row.
+
+    Parameters
+    ----------
+    corr : NDArray, shape (len(active_pairs),)
+        Active off-diagonal correlations, in ``active_pairs`` order.
+    active_pairs : sequence of (int, int)
+        Active ``(i, j)`` pairs with ``i < j``.
+    n : int
+        Dimension of the joint correlation matrix.
+
+    Returns
+    -------
+    NDArray, shape (n, n)
+        ``L.T @ L``.
+    """
+    target = dict(zip((tuple(p) for p in active_pairs), np.asarray(corr, dtype=np.float64)))
+    L = np.zeros((n, n), dtype=np.float64)
+    for r in range(n):
+        d2 = 1.0 - float(L[:r, r] @ L[:r, r])
+        if d2 <= 0.0:
+            raise ValueError("reported correlations are not positive definite")
+        L[r, r] = np.sqrt(d2)
+        for j in range(r + 1, n):
+            if (r, j) in target:
+                L[r, j] = (target[(r, j)] - L[:r, r] @ L[:r, j]) / L[r, r]
+    return L.T @ L
+
+
+# ---------------------------------------------------------------------------
+# joint-correlation blocks under held (``_max_active``) and restricted
+# (``correst``) pairs
+# ---------------------------------------------------------------------------
+#
+# A pair of the joint correlation is either
+#   * estimated  -- its radial parameter is free (``active_corr_pairs``);
+#   * held       -- its radial parameter is held at zero (iid / randdiag /
+#                   copula off), so its Cholesky entry is zero and the
+#                   correlation takes the value the other entries imply;
+#   * restricted -- fixed at exactly zero by the GAUSS restricted Cholesky
+#                   (``correst``); it has no parameter at all.
+# A model's ``rcor`` block carries every non-restricted pair (MORP; MNL / MDCEV,
+# where the joint matrix is the random-coefficient block) or only the estimated
+# ones (MNP's reduced layout). Reported blocks may carry every pair.
+
+
+def _offdiag_pairs(n: int) -> list[tuple[int, int]]:
+    """Strict upper-triangle pairs of an ``n x n`` matrix, ``vecndup`` order."""
+    return [(i, j) for i in range(n) for j in range(i + 1, n)]
+
+
+def corr_block_pairs(
+    n_values: int,
+    n: int,
+    *,
+    active_pairs: Optional[Sequence[tuple[int, int]]] = None,
+    restricted_pairs: Sequence[tuple[int, int]] = (),
+) -> tuple[tuple[int, int], ...]:
+    """Joint-correlation pairs carried by an ``rcor`` block of ``n_values``.
+
+    Parameters
+    ----------
+    n_values : int
+        Length of the block.
+    n : int
+        Dimension of the joint correlation matrix.
+    active_pairs : sequence of (int, int), optional
+        Estimated pairs (``MixingSpec.active_corr_pairs``).
+    restricted_pairs : sequence of (int, int)
+        Pairs fixed at zero by ``correst`` (``MixingSpec.restricted_corr_pairs``).
+
+    Returns
+    -------
+    tuple of (int, int)
+        Every non-restricted pair, the active pairs, or every pair (in that order
+        of precedence; the candidates only share a length when they coincide).
+
+    Raises
+    ------
+    ValueError
+        If ``n_values`` matches none of them.
+    """
+    full = _offdiag_pairs(n)
+    restricted = set(map(tuple, restricted_pairs))
+    param = [p for p in full if p not in restricted]
+    if n_values == len(param):
+        return tuple(param)
+    if active_pairs is not None and n_values == len(active_pairs):
+        return tuple(tuple(p) for p in active_pairs)
+    if n_values == len(full):
+        return tuple(full)
+    raise ValueError(
+        f"a correlation block of length {n_values} matches no pair set of the "
+        f"{n}x{n} joint correlation ({len(param)} non-restricted, "
+        f"{len(active_pairs) if active_pairs is not None else 'no'} active, "
+        f"{len(full)} total pairs)"
+    )
+
+
+def _corr_restriction(n: int, restricted_pairs, scal: float):
+    """Radial :class:`~pybhatlib.matgradient.CorrRestriction` of an ``n x n``
+    correlation with ``restricted_pairs`` fixed at zero."""
+    mask = np.ones((n, n), dtype=bool)
+    for i, j in restricted_pairs:
+        mask[i, j] = mask[j, i] = False
+    return CorrRestriction(mask, param="radial", scal=scal, name="correst")
+
+
+def joint_corr_from_radial(
+    values: NDArray,
+    pairs: Sequence[tuple[int, int]],
+    n: int,
+    *,
+    restricted_pairs: Sequence[tuple[int, int]] = (),
+    scal: float = 1.0,
+) -> NDArray:
+    """Joint correlation matrix from the radial parameters of ``pairs``.
+
+    Pairs absent from ``pairs`` and from ``restricted_pairs`` are held: their
+    radial parameter is zero. With no restriction this is GAUSS
+    ``newcholparmscaled``; otherwise the GAUSS restricted Cholesky
+    (``restcholconst``), whose restricted entries are exactly zero (unless a
+    restriction is infeasible and released, see
+    :meth:`~pybhatlib.matgradient.CorrRestriction.released_pairs`).
+
+    Parameters
+    ----------
+    values : NDArray, shape (len(pairs),)
+    pairs : sequence of (int, int)
+        Pairs of ``values`` (none of them restricted).
+    n : int
+        Dimension of the joint correlation matrix.
+    restricted_pairs : sequence of (int, int)
+    scal : float
+        Radial scaling.
+
+    Returns
+    -------
+    NDArray, shape (n, n)
+    """
+    values = np.asarray(values, dtype=np.float64).ravel()
+    full = _offdiag_pairs(n)
+    given = dict(zip(map(tuple, pairs), values))
+    if restricted_pairs:
+        restriction = _corr_restriction(n, restricted_pairs, scal)
+        theta = np.array(
+            [given.get(p, 0.0) for p in restriction.param_pairs], dtype=np.float64
+        )
+        return restriction.corr(theta)
+    theta = np.array([given.get(p, 0.0) for p in full], dtype=np.float64)
+    chol = np.asarray(newcholparmscaled(theta, scal))
+    return chol.T @ chol
+
+
+def joint_corr_radial_grad(
+    omega: NDArray,
+    pairs: Sequence[tuple[int, int]],
+    *,
+    restricted_pairs: Sequence[tuple[int, int]] = (),
+    scal: float = 1.0,
+) -> NDArray:
+    """Gradient of the off-diagonal correlations w.r.t. the radial ``pairs``.
+
+    Companion of :func:`joint_corr_from_radial` at ``omega`` (GAUSS
+    ``gnewcholparmcorscaled``, or ``grestcholunconstcorscaled`` under a
+    restriction).
+
+    Returns
+    -------
+    NDArray, shape (len(pairs), n*(n-1)//2)
+        ``grad[p, j] = d corr_offdiag[j] / d theta[pairs[p]]``, off-diagonals in
+        ``vecndup`` order.
+    """
+    omega = np.asarray(omega, dtype=np.float64)
+    n = omega.shape[0]
+    if restricted_pairs:
+        restriction = _corr_restriction(n, restricted_pairs, scal)
+        _, grad = grestcholunconstcorscaled(omega, restriction.mask, scal)
+        rows = restriction.param_pairs
+    else:
+        grad, _ = gnewcholparmcorscaled(omega, scal)
+        rows = _offdiag_pairs(n)
+    pos = {pair: r for r, pair in enumerate(rows)}
+    return np.asarray(grad, dtype=np.float64)[[pos[tuple(p)] for p in pairs]]
+
+
+def joint_corr_from_reported(
+    values: NDArray,
+    pairs: Sequence[tuple[int, int]],
+    n: int,
+    *,
+    active_pairs: Optional[Sequence[tuple[int, int]]] = None,
+    restricted_pairs: Sequence[tuple[int, int]] = (),
+) -> NDArray:
+    """Joint correlation matrix from reported correlations.
+
+    The reporting-space companion of :func:`joint_corr_from_radial`: the active
+    entries of ``values`` and a zero at every restricted pair are the targets of
+    :func:`joint_corr_from_active`, so held pairs take the value the targets
+    imply (their Cholesky entry is zero) and restricted pairs reproduce the
+    restricted Cholesky.
+
+    Parameters
+    ----------
+    values : NDArray, shape (len(pairs),)
+        Reported correlations of ``pairs``.
+    pairs : sequence of (int, int)
+    n : int
+    active_pairs : sequence of (int, int), optional
+        Estimated pairs; ``None`` treats every non-restricted pair of ``pairs``
+        as estimated.
+    restricted_pairs : sequence of (int, int)
+
+    Raises
+    ------
+    ValueError
+        If the targets admit no positive-definite matrix (for instance a
+        released restriction reported as zero).
+    """
+    values = np.asarray(values, dtype=np.float64).ravel()
+    restricted = [tuple(p) for p in restricted_pairs]
+    skip = set(restricted)
+    keep = set(map(tuple, active_pairs)) if active_pairs is not None else None
+    target_pairs: list[tuple[int, int]] = []
+    target_values: list[float] = []
+    for pair, value in zip(map(tuple, pairs), values):
+        if pair in skip or (keep is not None and pair not in keep):
+            continue
+        target_pairs.append(pair)
+        target_values.append(float(value))
+    target_pairs += restricted
+    target_values += [0.0] * len(restricted)
+    omega = joint_corr_from_active(np.asarray(target_values), target_pairs, n)
+    for i, j in restricted:  # exact zeros, as CorrRestriction.corr returns
+        omega[i, j] = omega[j, i] = 0.0
+    return omega
+
+
+def released_corr_pairs(
+    values: NDArray, spec: "MixingSpec", scal: float = 1.0
+) -> list[tuple[int, int]]:
+    """``correst`` pairs whose zero restriction is infeasible at ``values``.
+
+    ``values`` is an estimation-space ``rcor`` block. GAUSS ``restcholconst``
+    clips such a pair's implied partial correlation to ``+/-0.98`` and releases
+    the restriction, so its correlation is not zero.
+    """
+    restricted = tuple(getattr(spec, "restricted_corr_pairs", ()) or ())
+    if not restricted:
+        return []
+    values = np.asarray(values, dtype=np.float64).ravel()
+    given = dict(zip(spec.corr_block_pairs(values.size), values))
+    restriction = _corr_restriction(spec.nrndtot, restricted, scal)
+    theta = np.array(
+        [given.get(p, 0.0) for p in restriction.param_pairs], dtype=np.float64
+    )
+    return restriction.released_pairs(theta)
+
+
+def warn_released_corr(
+    values: NDArray,
+    spec: "MixingSpec",
+    labels: Sequence[str],
+    scal: float = 1.0,
+    *,
+    stacklevel: int = 3,
+) -> list[tuple[int, int]]:
+    """Warn (``RuntimeWarning``) about :func:`released_corr_pairs`.
+
+    ``labels`` names the ``nrndtot`` joint dimensions. Returns the released
+    pairs.
+    """
+    released = released_corr_pairs(values, spec, scal)
+    if released:
+        import warnings
+
+        pairs = ", ".join(f"({labels[i]}, {labels[j]})" for i, j in released)
+        warnings.warn(
+            f"correst: the restriction of correlation(s) {pairs} to 0 is not "
+            "feasible at the estimate and was released (GAUSS restricted-"
+            "Cholesky clip); these correlations are not 0.",
+            RuntimeWarning,
+            stacklevel=stacklevel,
+        )
+    return released
+
+
+def compact_reported_corr(
+    theta: NDArray, spec: "MixingSpec", layout: ParamLayout, *, tol: float = 1e-8
+) -> NDArray:
+    """Map a reported vector with a FULL ``rcor`` block onto ``layout``.
+
+    Fitted results report every off-diagonal pair of the joint correlation
+    (``vecndup`` order), held and restricted ones included; the layout carries
+    :meth:`MixingSpec.corr_block_pairs` only. A vector already of layout length
+    is returned unchanged.
+
+    Raises
+    ------
+    ValueError
+        If a pair restricted by ``correst`` is reported as nonzero.
+    """
+    theta = np.asarray(theta, dtype=np.float64).ravel()
+    n_full = spec.nrndtot * (spec.nrndtot - 1) // 2
+    n_rcor = layout.n_rcor
+    if n_full == n_rcor or theta.size != layout.n_theta + n_full - n_rcor:
+        return theta
+    start = layout.slices()["rcor"].start
+    block = theta[start:start + n_full]
+    pos = {pair: c for c, pair in enumerate(_offdiag_pairs(spec.nrndtot))}
+    bad = [
+        pair for pair in spec.restricted_corr_pairs
+        if abs(block[pos[pair]]) > tol
+    ]
+    if bad:
+        raise ValueError(
+            "params report a nonzero correlation at pair(s) "
+            f"{', '.join(str(p) for p in bad)}, which correst fixes at 0 "
+            "(a restriction released at the estimate cannot be re-imposed)"
+        )
+    keep = [pos[pair] for pair in spec.corr_block_pairs(n_rcor)]
+    return np.concatenate([theta[:start], block[keep], theta[start + n_full:]])
+
+
 class ParamSpace:
     """Strategy interface mapping ``theta`` -> :class:`RCState`.
 
@@ -716,6 +1052,7 @@ class EstimationSpace(ParamSpace):
         # here is the RC sub-block (kept ``k x k`` for the pipeline score chain).
         gker = gscal = gtempstar = None
         joint = spec.nrndtot > spec.nrndcoef
+        restricted = tuple(getattr(spec, "restricted_corr_pairs", ()) or ())
         if self.layout.n_rcor == 0 and k > 1:
             x11chol = np.eye(k, dtype=np.float64)
             omegastar = np.eye(k, dtype=np.float64)
@@ -723,37 +1060,55 @@ class EstimationSpace(ParamSpace):
                 gker = np.zeros((0, 0), dtype=np.float64)
                 gtempstar = gker
         elif joint:
-            # Embed a REDUCED active-pair vector (MNPMixed layout) into the full
-            # joint vecndup vector; a full-length vector (MORP) is used as is.
-            if (spec.active_corr_pairs and xrand.size != k * (k - 1) // 2
-                    and xrand.size == len(spec.active_corr_pairs)):
-                full_pairs = [(i, j) for i in range(spec.nrndtot)
-                              for j in range(i + 1, spec.nrndtot)]
-                embedded = np.zeros(len(full_pairs), dtype=np.float64)
-                active_pos = {pair: idx for idx, pair in enumerate(spec.active_corr_pairs)}
-                for pos, pair in enumerate(full_pairs):
-                    if pair in active_pos:
-                        embedded[pos] = xrand[active_pos[pair]]
-                xrand = embedded
-            cholall = newcholparmscaled(xrand, self.scal)
-            omegastar_joint = np.asarray(cholall).T @ np.asarray(cholall)
+            # The rcor block holds the radial parameters of
+            # ``spec.corr_block_pairs`` (every non-restricted pair for MORP, the
+            # active pairs for MNPMixed's reduced layout); held pairs sit at a
+            # zero radial parameter and ``correst`` pairs are solved by the GAUSS
+            # restricted Cholesky so their correlation is exactly zero.
+            pairs = corr_block_pairs(
+                xrand.size, spec.nrndtot,
+                active_pairs=spec.active_corr_pairs, restricted_pairs=restricted,
+            )
+            omegastar_joint = joint_corr_from_radial(
+                xrand, pairs, spec.nrndtot,
+                restricted_pairs=restricted, scal=self.scal,
+            )
             omegastar = omegastar_joint[:k, :k].copy()
             if spec.randdiag and k > 1:
                 omegastar = np.eye(k, dtype=np.float64)
             if k > 1:
                 x11chol = safe_cholesky(omegastar)[0].T
-                if want_grad:
-                    if spec.randdiag or xrand.size != k * (k - 1) // 2:
-                        gker = np.zeros((k * (k - 1) // 2, k * (k - 1) // 2))
-                        gscal = np.zeros(k * (k - 1) // 2)
-                    else:
-                        gker, gscal = gnewcholparmcorscaled(omegastar, self.scal)
+                # ``gtempstar`` (d rc corr / d rcor) serves the engine's rc-only
+                # score path, taken when the kernel emits no joint-correlation
+                # gradient; that needs every parameterized pair inside the rc
+                # block (the rc block leads, so it depends on rc pairs only).
+                # Otherwise the joint path chains ``dlogp_domega`` instead.
+                if want_grad and pairs and not spec.randdiag and all(
+                    j < k for _, j in pairs
+                ):
+                    gker = joint_corr_radial_grad(
+                        omegastar, pairs,
+                        restricted_pairs=tuple(p for p in restricted if p[1] < k),
+                        scal=self.scal,
+                    )
                     gtempstar = gker
             else:
                 x11chol = np.array(1.0)
                 if want_grad:
                     gker = np.array(0.0)
                     gtempstar = gker
+        elif k > 1 and restricted:
+            # MNL / MDCEV correst: restricted Cholesky of the rc correlation.
+            pairs = corr_block_pairs(xrand.size, k, restricted_pairs=restricted)
+            omegastar = joint_corr_from_radial(
+                xrand, pairs, k, restricted_pairs=restricted, scal=self.scal
+            )
+            x11chol = safe_cholesky(omegastar)[0].T
+            if want_grad:
+                gker = joint_corr_radial_grad(
+                    omegastar, pairs, restricted_pairs=restricted, scal=self.scal
+                )
+                gtempstar = gker
         elif k > 1:
             x11chol = newcholparmscaled(xrand, self.scal)
             omegastar = x11chol.T @ x11chol
@@ -832,16 +1187,20 @@ class ReportingSpace(ParamSpace):
         xmu[spec.fix_location_zero_mask > 0] = 0.0
 
         xrand = theta[sl["rcor"]]
+        restricted = tuple(getattr(spec, "restricted_corr_pairs", ()) or ())
         # --- correlation from direct entries (MNL_MIXED 657-663) ---------------
-        if spec.active_corr_pairs and self.layout.n_rcor != spec.nrndtot * (spec.nrndtot - 1) // 2:
-            full_pairs = [(i, j) for i in range(spec.nrndtot)
-                          for j in range(i + 1, spec.nrndtot)]
-            full_corr = np.zeros(len(full_pairs), dtype=np.float64)
-            active_pos = {pair: idx for idx, pair in enumerate(spec.active_corr_pairs)}
-            for pos, pair in enumerate(full_pairs):
-                if pair in active_pos:
-                    full_corr[pos] = xrand[active_pos[pair]]
-            full = nearest_pd_correlation(matndupdiagonefull(full_corr))
+        if spec.nrndtot > k and self.layout.n_rcor > 0:
+            # Joint rc + kernel block (reduced or full-length): rebuild it from
+            # the active entries (held pairs take their implied value) with the
+            # ``correst`` pairs at zero, then keep the rc sub-block.
+            pairs = corr_block_pairs(
+                xrand.size, spec.nrndtot,
+                active_pairs=spec.active_corr_pairs, restricted_pairs=restricted,
+            )
+            full = joint_corr_from_reported(
+                xrand, pairs, spec.nrndtot,
+                active_pairs=spec.active_corr_pairs, restricted_pairs=restricted,
+            )
             omegastar = full[:k, :k].copy()
             if spec.randdiag:
                 omegastar = np.eye(k, dtype=np.float64)
@@ -849,6 +1208,14 @@ class ReportingSpace(ParamSpace):
         elif self.layout.n_rcor == 0 and k > 1:
             omegastar = np.eye(k, dtype=np.float64)
             x11chol = np.eye(k, dtype=np.float64)
+        elif k > 1 and restricted:
+            # MNL / MDCEV correst: the rcor block holds the non-restricted rc
+            # correlations; the restricted ones are zero (restricted Cholesky).
+            pairs = corr_block_pairs(xrand.size, k, restricted_pairs=restricted)
+            omegastar = joint_corr_from_reported(
+                xrand, pairs, k, restricted_pairs=restricted
+            )
+            x11chol = safe_cholesky(omegastar)[0].T
         elif k > 1:
             omegastar = nearest_pd_correlation(matndupdiagonefull(xrand))
             # GAUSS chol() returns upper-triangular R with R' R = omega
@@ -885,6 +1252,14 @@ __all__ = [
     "ParamSpace",
     "EstimationSpace",
     "ReportingSpace",
+    "joint_corr_from_active",
+    "corr_block_pairs",
+    "joint_corr_from_radial",
+    "joint_corr_radial_grad",
+    "joint_corr_from_reported",
+    "compact_reported_corr",
+    "released_corr_pairs",
+    "warn_released_corr",
     "wker_reparam",
     "thresh_reparam",
     "gcholeskycor",

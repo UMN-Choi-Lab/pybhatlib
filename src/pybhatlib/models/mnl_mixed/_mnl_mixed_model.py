@@ -43,6 +43,8 @@ from pybhatlib.mixed._reparam import (
     ParamLayout,
     ParamSpace,
     ReportingSpace,
+    compact_reported_corr,
+    warn_released_corr,
 )
 from pybhatlib.mixed._spec import MixingSpec
 from pybhatlib.models._base import BaseModel
@@ -177,6 +179,9 @@ class MNLMixedModel(BaseModel):
             # cross-sectional: one observation per person (Dmask == I).
             self.person_ids = np.arange(self.N)
 
+        if self.control.correst is not None:
+            self._build_spec_layout()      # validates correst's shape early
+
     # ------------------------------------------------------------------
     # engine assembly
     # ------------------------------------------------------------------
@@ -192,10 +197,12 @@ class MNLMixedModel(BaseModel):
             varpos=tuple(ctrl.varpos),
             randdiag=ctrl.randdiag,
             fix_location_zero=tuple(ctrl.fix_location_zero),
+            correst=ctrl.correst,
         )
         layout = ParamLayout(
             n_beta=spec.n_beta,
-            n_rcor=spec.nrndtcor,
+            # rc correlations less the correst pairs (no slot under randdiag)
+            n_rcor=len(spec.rcor_pairs) if spec.nrndtcor else 0,
             n_scal=spec.nscale,
             n_lam=spec.numlam,
             n_kern=0,                      # softmax kernel owns no parameters
@@ -268,10 +275,11 @@ class MNLMixedModel(BaseModel):
         Yeo-Johnson powers ``2 cdlogit(xlam)`` in ``(0, 2)``.  Kernel-only
         parameters pass through unchanged.
 
-        When a model fixes the correlation matrix to the identity, the full
-        reporting vector still includes the off-diagonal correlations at their
-        fixed zero values — their SEs are zeroed downstream, but the vector must
-        preserve the canonical ordering and length.
+        When a model fixes the correlation matrix to the identity, or
+        ``correst`` fixes some correlations at zero, the full reporting vector
+        still includes those off-diagonal correlations at their fixed zero
+        values — their SEs are zeroed downstream, but the vector must preserve
+        the canonical ordering and length.
         """
         rc = space.unpack(theta, spec, want_grad=False)
         sl = layout.slices()
@@ -340,8 +348,7 @@ class MNLMixedModel(BaseModel):
         if layout.n_rcor:
             names.extend(
                 f"corr_theta[{rc_names[i]},{rc_names[j]}]"
-                for i in range(spec.nrndcoef)
-                for j in range(i + 1, spec.nrndcoef)
+                for i, j in spec.corr_block_pairs(layout.n_rcor)
             )
         names.extend(f"scale_theta[{nm}]" for nm in rc_names)
         names.extend(f"lambda_theta[{nm}]" for nm in rc_names)
@@ -400,6 +407,10 @@ class MNLMixedModel(BaseModel):
         )
 
         theta_hat = np.asarray(res.x, dtype=np.float64)
+        warn_released_corr(
+            theta_hat[layout.slices()["rcor"]], spec,
+            [self.var_names[int(p)] for p in spec.mixpos], ctrl.scal,
+        )
         # Retain the estimation-space optimum for post-estimation predict / ate
         # (the shared engine consumes estimation space; results store reporting
         # space).
@@ -485,7 +496,7 @@ class MNLMixedModel(BaseModel):
         )
         return MNLMixedResults(
             loglik_constants=ll_c, loglik_zero=ll_0,
-            n_free_params=int(theta_hat.size),
+            n_free_params=est.n_free_params,
             n_constants_params=self.n_alts - 1,
             average_correct_probability=est.average_correct_probability,
             params=params_report,
@@ -601,6 +612,15 @@ class MNLMixedModel(BaseModel):
         ctrl = self.control
         spec, layout = self._build_spec_layout()
         panel = PanelIndex.from_ids(self.person_ids)
+        theta = np.asarray(theta, dtype=np.float64).ravel()
+        if reporting:
+            # results.params keeps randdiag's / correst's fixed zero
+            # correlations; the layout has no slot for them.
+            theta = compact_reported_corr(theta, spec, layout)
+        if theta.size != layout.n_theta:
+            raise ValueError(
+                f"params has length {theta.size}, expected {layout.n_theta}"
+            )
         space_cls = ReportingSpace if reporting else EstimationSpace
         space = space_cls(
             layout, scal=ctrl.scal, intordn1=ctrl.intordn1, spher=ctrl.spher

@@ -38,7 +38,6 @@ from scipy.special import ndtr
 
 from pybhatlib.io._data_loader import load_data, used_columns_selector
 from pybhatlib.io._spec_parser import parse_spec
-from pybhatlib.matgradient._radial import newcholparmscaled
 from pybhatlib.mixed._draws import FixtureDrawSource, ScipyHaltonDrawSource
 from pybhatlib.mixed._halt_draws import ExplicitHaltonDrawSource
 from pybhatlib.mixed._engine import DesignData, MixedMSLEstimator, MSLConfig
@@ -48,7 +47,9 @@ from pybhatlib.mixed._reparam import (
     ParamLayout,
     ParamSpace,
     ReportingSpace,
+    joint_corr_from_radial,
     thresh_reparam,
+    warn_released_corr,
 )
 from pybhatlib.mixed._spec import MixingSpec
 from pybhatlib.models._base import BaseModel
@@ -62,7 +63,6 @@ from pybhatlib.models.morp_mixed._morp_mixed_results import (
 from pybhatlib.optim._scipy_optim import minimize_scipy
 from pybhatlib.utils._logistic import cdlogit
 from pybhatlib.vecup._panel import PanelIndex
-from pybhatlib.vecup._vec_ops import vecndup
 
 
 class _MorpObs:
@@ -179,6 +179,9 @@ class MORPMixedModel(BaseModel):
         else:
             self.person_ids = np.arange(self.N)
 
+        if self.control.correst is not None:
+            self._build_spec_layout()      # validates correst's shape early
+
     # ------------------------------------------------------------------
     # engine assembly
     # ------------------------------------------------------------------
@@ -202,10 +205,16 @@ class MORPMixedModel(BaseModel):
             copula=ctrl.copula,
             iid=ctrl.iid,
             fix_location_zero=tuple(ctrl.fix_location_zero),
+            # correst: pairs fixed at 0 by the restricted Cholesky; they carry
+            # no parameter.
+            correst=ctrl.correst,
         )
         layout = ParamLayout(
             n_beta=spec.n_beta,
-            n_rcor=spec.nrndtcor,     # joint rc + ordinal-kernel correlation
+            # Joint rc + ordinal-kernel block over every pair but the correst
+            # ones (``spec.rcor_pairs``); inactive pairs (incl. randdiag's rc
+            # pairs) are masked via active_corr_pairs.
+            n_rcor=len(spec.rcor_pairs),
             n_scal=spec.nscale,
             n_lam=spec.numlam,
             n_kern=spec.n_kern,       # 0 for MORP (wker fixed to ones)
@@ -264,8 +273,10 @@ class MORPMixedModel(BaseModel):
             self.nord, spec.nrndcoef, self.n_categories,
             copula=ctrl.copula, yj_kernel=ctrl.yj_kernel, scal=ctrl.scal,
             intordn1=ctrl.intordn1, reporting=reporting,
-            iid=ctrl.iid, correst=ctrl.correst,
+            iid=ctrl.iid,
             method=ctrl.method,
+            active_corr_pairs=spec.active_corr_pairs,
+            restricted_corr_pairs=spec.restricted_corr_pairs,
         )
         cfg = MSLConfig(
             n_rep=ctrl.n_rep,
@@ -323,9 +334,16 @@ class MORPMixedModel(BaseModel):
         blocks["beta"] = np.asarray(rc.xmu, dtype=np.float64).reshape(-1)
 
         if layout.n_rcor > 0:
-            cholall = newcholparmscaled(theta[sl["rcor"]], space.scal)
-            omega_joint = np.asarray(cholall).T @ np.asarray(cholall)
-            blocks["rcor"] = vecndup(omega_joint)
+            # Correlations of the layout's pairs (``spec.rcor_pairs``: correst
+            # pairs, exactly 0, are omitted; held pairs carry their implied
+            # value).
+            omega_joint = joint_corr_from_radial(
+                theta[sl["rcor"]], spec.rcor_pairs, spec.nrndtot,
+                restricted_pairs=spec.restricted_corr_pairs, scal=space.scal,
+            )
+            blocks["rcor"] = np.array(
+                [omega_joint[i, j] for i, j in spec.rcor_pairs], dtype=np.float64
+            )
         else:
             blocks["rcor"] = np.zeros(0, dtype=np.float64)
 
@@ -382,8 +400,7 @@ class MORPMixedModel(BaseModel):
         beta = list(self.var_names)
         rcor = [
             f"corr[{joint_names[i]},{joint_names[j]}]"
-            for i in range(spec.nrndtot)
-            for j in range(i + 1, spec.nrndtot)
+            for i, j in spec.rcor_pairs
         ][:layout.n_rcor]
         scal = [f"sd[{nm}]" for nm in rc_names]
         lam = [f"lam[{nm}]" for nm in rc_names]
@@ -400,6 +417,21 @@ class MORPMixedModel(BaseModel):
                 "MORPMixed optimizer parameter names do not match the layout"
             )
         return names
+
+    def _warn_released_restrictions(
+        self, theta: NDArray, spec: MixingSpec, layout: ParamLayout
+    ) -> None:
+        """Warn when a ``correst`` restriction could not be imposed at ``theta``.
+
+        As in GAUSS (``restcholconst``), a restricted correlation that cannot be
+        zero given the estimated correlations is clipped (``|z| = 0.98``) and
+        released, so it is not exactly 0 at the estimate.
+        """
+        labels = [self.var_names[int(p)] for p in spec.mixpos] + list(self.dep_vars)
+        warn_released_corr(
+            theta[layout.slices()["rcor"]], spec, labels, self.control.scal,
+            stacklevel=4,
+        )
 
     # ------------------------------------------------------------------
     # fit
@@ -457,6 +489,7 @@ class MORPMixedModel(BaseModel):
             param_names=self._param_names(spec, layout),
         )
         theta_hat = np.asarray(res.x, dtype=np.float64)
+        self._warn_released_restrictions(theta_hat, spec, layout)
 
         # Cache the post-fit context so ``predict`` / ``ate`` can drive the
         # shared mixed predictor without re-assembling the engine.  ``theta`` is
@@ -535,7 +568,7 @@ class MORPMixedModel(BaseModel):
         return MORPMixedResults(
             mixing_summary=mixing_summary,
             loglik_constants=ll_c, loglik_zero=ll_0,
-            n_free_params=int(theta_hat.size),
+            n_free_params=est.n_free_params,
             n_constants_params=sum(k - 1 for k in self.n_categories),
             average_correct_probability=est.average_correct_probability,
             params=params_report,

@@ -53,6 +53,22 @@ class MNPMixedControl:
         optimizer coordinates; reported/external ``kern`` entries are natural
         scales for errors 2..nc-1. The first is implicit: sqrt(1-sum(free^2))
         for ``sumsq``, or 1 for ``first``. IID uses equal normalized scales.
+    correst : array-like or None
+        GAUSS ``correst`` for the joint random-coefficient + differenced-kernel
+        correlation matrix: ``1`` estimates a correlation, ``0`` fixes it at
+        exactly zero through the restricted Cholesky (GAUSS ``restcholconst``).
+        Shape ``(k + nc - 1, k + nc - 1)``, ``k = len(normvar) + len(logvar) +
+        len(yjvar)``: the random coefficients in that order, then the kernel
+        errors of alternatives 2..nc differenced against the first (labelled
+        ``ker[alt-alt1]``); or ``(nc - 1, nc - 1)`` for the kernel block only.
+        Restricted pairs are removed from the parameter vector and reported as
+        0. Upper-triangular (GAUSS) or symmetric; the strict upper triangle
+        defines the restriction and the diagonal must be ones. ``None``
+        (default) restricts nothing. Restricting a pair that ``randdiag`` or
+        ``copula=False`` already holds is harmless; kernel pairs cannot be
+        restricted with ``iid=True``. If a restriction cannot be met at the
+        estimate it is released (GAUSS clip) and a ``RuntimeWarning`` is
+        issued.
     n_rep : int
         Number of MSL replications (GAUSS ``nrep``), default 125.
     intordn1 : int
@@ -134,6 +150,7 @@ class MNPMixedControl:
 
     # --- MSL / reparameterization -------------------------------------------
     randdiag: bool = False
+    correst: NDArray | None = None
     n_rep: int = 125
     intordn1: int = 92
     spher: bool = False
@@ -162,3 +179,9 @@ class MNPMixedControl:
 
         validate_scaling(self.scaling)
         _validate_draw_method(self.draw_method)
+        if self.correst is not None:
+            # Format only: the shape and the iid check need the model's
+            # dimensions (MixingSpec.from_var_names, at model construction).
+            from pybhatlib.matgradient._restricted import validate_correst
+
+            validate_correst(self.correst)

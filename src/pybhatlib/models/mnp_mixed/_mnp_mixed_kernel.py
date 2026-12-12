@@ -76,7 +76,11 @@ from numpy.typing import NDArray
 from pybhatlib.gradmvn._mvncd_grad_ovus import mvncd_grad_ovus_analytic
 from pybhatlib.gradmvn._mvncd_grad_analytic import mvncd_grad_me_analytic
 from pybhatlib.gradmvn._mvncd import mvncd
-from pybhatlib.matgradient._radial import newcholparmscaled
+from pybhatlib.mixed._reparam import (
+    corr_block_pairs,
+    joint_corr_from_radial,
+    joint_corr_from_reported,
+)
 from pybhatlib.mixed._copula import condition, gcondnewcov, gcondnewmean
 from pybhatlib.mixed._kernel import KernelObsResult
 from pybhatlib.models.mnp_mixed._mnp_mixed_diff import dm_matrix
@@ -162,6 +166,10 @@ class MvncdKernel:
         squared-sum normalization; ``first`` fixes the first scale at 1.
         In the copula path ``first`` also converts the conditional mean from
         the existing sumsq utility units, preserving choice probabilities.
+    restricted_corr_pairs : tuple of (int, int), default ()
+        Joint pairs fixed at exactly zero by ``correst``
+        (``MixingSpec.restricted_corr_pairs``): ``omegastar`` is then the GAUSS
+        restricted Cholesky of the ``rcor`` block, and they carry no parameter.
 
     Attributes
     ----------
@@ -172,7 +180,8 @@ class MvncdKernel:
     def __init__(
         self, nc: int, nrndcoef: int, *, copula: bool = False, scal: float = 1.0,
         iid: bool = False, active_corr_pairs: tuple[tuple[int, int], ...] | None = None,
-        method: str = "ovus", scaling: str = "sumsq",
+        method: str = "ovus", scaling: str = "sumsq", direct_corr: bool = False,
+        restricted_corr_pairs: tuple[tuple[int, int], ...] = (),
     ) -> None:
         if nc < 2:
             raise ValueError(f"nc must be >= 2, got {nc}")
@@ -189,6 +198,13 @@ class MvncdKernel:
         self.scal: float = float(scal)
         self.iid: bool = bool(iid)
         self.active_corr_pairs = active_corr_pairs
+        # correst: joint pairs fixed at exactly zero (restricted Cholesky).
+        self.restricted_corr_pairs: tuple[tuple[int, int], ...] = tuple(
+            (int(i), int(j)) for i, j in restricted_corr_pairs
+        )
+        # True when theta carries reported correlations (ReportingSpace)
+        # rather than radial parameters.
+        self.direct_corr: bool = bool(direct_corr)
         self.method: str = str(method).lower()
         validate_scaling(scaling)
         self.scaling = scaling
@@ -236,18 +252,27 @@ class MvncdKernel:
         if layout.n_rcor == 0 and nrndtot > 1:
             omegastar = np.eye(nrndtot, dtype=np.float64)
         elif nrndtot > 1:
-            pairs = self.active_corr_pairs
-            if pairs is not None and len(xrand) != nrndtot * (nrndtot - 1) // 2:
-                full_pairs = [(i, j) for i in range(nrndtot)
-                              for j in range(i + 1, nrndtot)]
-                embedded = np.zeros(len(full_pairs), dtype=np.float64)
-                active_pos = {pair: idx for idx, pair in enumerate(pairs)}
-                for pos, pair in enumerate(full_pairs):
-                    if pair in active_pos:
-                        embedded[pos] = xrand[active_pos[pair]]
-                xrand = embedded
-            cholall = newcholparmscaled(xrand, self.scal)
-            omegastar = np.asarray(cholall).T @ np.asarray(cholall)
+            # The rcor block holds the active pairs (held pairs sit at a zero
+            # radial parameter) or, standalone, every pair; correst pairs are
+            # exactly zero through the GAUSS restricted Cholesky.
+            pairs = corr_block_pairs(
+                len(xrand), nrndtot,
+                active_pairs=self.active_corr_pairs or None,
+                restricted_pairs=self.restricted_corr_pairs,
+            )
+            if self.direct_corr:
+                # Reported correlations (ReportingSpace): same rebuild as the
+                # space -- active entries, restricted zeros, held pairs implied.
+                omegastar = joint_corr_from_reported(
+                    xrand, pairs, nrndtot,
+                    active_pairs=self.active_corr_pairs or None,
+                    restricted_pairs=self.restricted_corr_pairs,
+                )
+            else:
+                omegastar = joint_corr_from_radial(
+                    xrand, pairs, nrndtot,
+                    restricted_pairs=self.restricted_corr_pairs, scal=self.scal,
+                )
         else:  # single random element -> unit correlation
             omegastar = np.ones((nrndtot, nrndtot), dtype=np.float64)
 

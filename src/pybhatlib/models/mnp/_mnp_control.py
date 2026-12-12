@@ -27,9 +27,16 @@ class MNPControl:
     mix : bool
         If True, include random coefficients (mixed MNP).
     correst : NDArray or None
-        Correlation restriction matrix. Upper-diagonal matrix with 1s on
-        diagonal, 1s in off-diagonal positions indicate active correlations.
-        None means no restrictions (full correlation).
+        Correlation restriction matrix (GAUSS ``correst``) for the
+        ``(I-1) x (I-1)`` differenced kernel-error correlation matrix.
+        Off-diagonal 1 = correlation estimated, 0 = correlation fixed at
+        exactly zero; the diagonal must be ones. GAUSS's upper-triangular form
+        (zeros below the diagonal) and a symmetric matrix are both accepted.
+        Only the active correlations are parameters: the matrix is built with
+        the restricted Cholesky (GAUSS ``restcholconst``), so it stays positive
+        definite and the masked correlations are exactly zero. ``None``
+        (default) estimates every correlation. Cannot be combined with
+        ``iid=True`` or ``heteronly=True``.
     heteronly : bool
         If True, estimate only heteroscedastic errors (no correlations).
     randdiag : bool
@@ -178,3 +185,63 @@ class MNPControl:
 
     def __post_init__(self):
         validate_scaling(self.scaling)
+        if self.correst is not None:
+            from pybhatlib.matgradient._restricted import (
+                _check_combination,
+                validate_correst,
+            )
+
+            _check_combination(self.correst, iid=self.iid, heteronly=self.heteronly)
+            validate_correst(self.correst)
+
+
+def mnp_corr_restriction(n_alts: int, control: MNPControl):
+    """The :class:`~pybhatlib.matgradient.CorrRestriction` of ``control.correst``.
+
+    Restricts the ``(I-1) x (I-1)`` differenced kernel correlation matrix, whose
+    free correlations use the spherical parameterization
+    (:func:`~pybhatlib.matgradient.theta_to_corr`). ``None`` when nothing is
+    restricted (``correst`` is ``None`` or all ones).
+
+    Raises
+    ------
+    ValueError
+        If ``correst`` is not a valid ``(I-1) x (I-1)`` restriction matrix, or is
+        combined with ``iid=True`` / ``heteronly=True``.
+    """
+    from pybhatlib.matgradient._restricted import correst_restriction
+
+    return correst_restriction(
+        getattr(control, "correst", None),
+        n_alts - 1,
+        param="spherical",
+        iid=bool(control.iid),
+        heteronly=bool(control.heteronly),
+    )
+
+
+def n_mnp_corr_params(n_alts: int, control: MNPControl) -> int:
+    """Number of kernel correlation parameters (0 for ``iid`` / ``heteronly``)."""
+    if control.iid or control.heteronly:
+        return 0
+    restriction = mnp_corr_restriction(n_alts, control)
+    if restriction is not None:
+        return restriction.n_free
+    dim = n_alts - 1
+    return dim * (dim - 1) // 2
+
+
+def mnp_corr_pairs(n_alts: int, control: MNPControl) -> list[tuple[int, int]]:
+    """Estimated kernel correlation pairs ``(i, j)``, ``i < j``, row-based order.
+
+    The order of the direct (unparameterized / reported) correlation entries;
+    restricted pairs are omitted.
+    """
+    if control.iid or control.heteronly:
+        return []
+    dim = n_alts - 1
+    pairs = [(i, j) for i in range(dim) for j in range(i + 1, dim)]
+    restriction = mnp_corr_restriction(n_alts, control)
+    if restriction is None:
+        return pairs
+    return [p for p in pairs if restriction.mask[p]]

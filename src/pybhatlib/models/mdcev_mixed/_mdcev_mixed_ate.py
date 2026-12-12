@@ -32,7 +32,7 @@ from numpy.typing import NDArray
 
 from pybhatlib.mixed._draws import DrawSource
 from pybhatlib.mixed._predict import MixedATEResult, mixed_ate
-from pybhatlib.mixed._reparam import ReportingSpace
+from pybhatlib.mixed._reparam import ReportingSpace, compact_reported_corr
 from pybhatlib.models._ate_common import ScenarioSpec
 from pybhatlib.models.mdcev_mixed._mdcev_mixed_forecast import (
     build_mdcev_mixed_components,
@@ -160,7 +160,9 @@ def _prime_model_at_theta(
     model._fitted_spec = spec
     model._fitted_layout = layout
     model._fitted_est = est
-    theta = np.asarray(params, dtype=np.float64).reshape(-1).copy()
+    # results.params keeps correst's fixed zero correlations; the layout has
+    # no slot for them.
+    theta = compact_reported_corr(params, spec, layout).copy()
     if theta.size != layout.n_theta:
         raise ValueError(f"Expected {layout.n_theta} reporting parameters, got {theta.size}")
     kernel_slice = layout.slices()["kern"]

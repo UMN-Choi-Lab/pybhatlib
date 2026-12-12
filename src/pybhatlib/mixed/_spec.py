@@ -187,6 +187,13 @@ class MixingSpec:
         ``True`` (GAUSS ``_normker == 1``) keeps the ordinal kernel errors
         standard normal (no kernel-lam block); ``False`` activates the
         ``nkernlam == nord`` YJ kernel-lam block.
+    active_corr_pairs : tuple of (int, int)
+        Joint-correlation pairs ``(i, j)``, ``i < j``, that are estimated; the
+        other parameterized pairs are held at zero (GAUSS ``_max_active``).
+    restricted_corr_pairs : tuple of (int, int)
+        Joint-correlation pairs fixed at exactly zero through the GAUSS
+        restricted Cholesky (``correst``). They carry no parameter: the
+        ``rcor`` block holds :attr:`rcor_pairs` only.
     """
 
     var_names: tuple[str, ...]
@@ -229,6 +236,7 @@ class MixingSpec:
     nvargam: int = 0
     fix_location_zero: tuple[str, ...] = ()
     active_corr_pairs: tuple[tuple[int, int], ...] = ()
+    restricted_corr_pairs: tuple[tuple[int, int], ...] = ()
     randdiag: bool = False
     copula: bool = False
     iid: bool = False
@@ -251,6 +259,7 @@ class MixingSpec:
         copula: bool = False,
         iid: bool = False,
         fix_location_zero: Sequence[str] = (),
+        correst: NDArray | None = None,
     ) -> "MixingSpec":
         """Build a :class:`MixingSpec` from the GAUSS variable-name lists.
 
@@ -315,6 +324,20 @@ class MixingSpec:
         fix_location_zero : sequence of str, optional
             Additive random-coefficient variables whose fixed/location means
             are pinned to zero while their random scales remain estimable.
+        correst : array-like, optional
+            GAUSS ``correst`` for the joint correlation: ``1`` estimates a
+            correlation, ``0`` restricts it to exactly zero through the GAUSS
+            restricted Cholesky (:class:`~pybhatlib.matgradient.CorrRestriction`).
+            Shape ``(nrndtot, nrndtot)`` covers the whole joint matrix (random
+            coefficients in ``normvar``, ``logvar``, ``yjvar`` order, then the
+            ``kernel_dim`` differenced kernel errors or the ``nord`` ordinal
+            errors); with ``kernel_dim`` or ``nord`` positive, shape
+            ``(kernel_dim, kernel_dim)`` / ``(nord, nord)`` restricts the kernel
+            block only. Upper-triangular (GAUSS) or symmetric; the strict upper
+            triangle defines the restriction. Restricted pairs are removed from
+            the parameter vector (:attr:`restricted_corr_pairs`); restricting a
+            pair that ``randdiag`` or a disabled copula already holds is
+            harmless. Kernel pairs cannot be restricted with ``iid=True``.
 
         Returns
         -------
@@ -325,8 +348,10 @@ class MixingSpec:
         ValueError
             If any listed name is absent from ``var_names``; if ``kernel_dim``
             or ``nord`` is negative; if both ``kernel_dim`` and ``nord`` are
-            positive (a spec is either MNP-kernel or MORP-kernel, not both); or
-            if ``nord > 0`` and ``len(n_categories) != nord``.
+            positive (a spec is either MNP-kernel or MORP-kernel, not both);
+            if ``nord > 0`` and ``len(n_categories) != nord``; or if ``correst``
+            is invalid, has the wrong shape, or restricts a kernel pair with
+            ``iid=True``.
         """
         if kernel_dim < 0:
             raise ValueError(f"kernel_dim must be non-negative, got {kernel_dim}")
@@ -369,6 +394,10 @@ class MixingSpec:
         n_extra = kernel_dim + nord
         nrndtot = nrndcoef + n_extra
         nrndtcor = 0 if randdiag else nrndtot * (nrndtot - 1) // 2
+        restricted_corr_pairs = _correst_pairs(
+            correst, nrndcoef, n_extra, iid=iid
+        )
+        restricted_set = set(restricted_corr_pairs)
         active_corr_pairs = tuple(
             (i, j)
             for i in range(nrndtot)
@@ -378,12 +407,14 @@ class MixingSpec:
                 or (i >= nrndcoef and j >= nrndcoef and not iid)
                 or ((i < nrndcoef) != (j < nrndcoef) and copula)
             )
+            and (i, j) not in restricted_set
         )
         # Free kernel-scale params (GAUSS MNP nc-2): one fewer than kernel_dim
         # because the sum-of-squares reparam normalizes wker to unit norm. MORP
         # fixes wker = ones (GAUSS line 617), so it declares no kernel-scale
         # block (kernel_dim == 0 -> n_kern == 0).
-        n_kern = max(kernel_dim - 1, 0)
+        # iid fixes the kernel scales too, so it frees none.
+        n_kern = 0 if iid else max(kernel_dim - 1, 0)
         nscale = nrndcoef
 
         # --- MORP ordinal threshold + kernel-lam blocks (ordered-YJ driver) --
@@ -538,10 +569,88 @@ class MixingSpec:
             nvargam=int(nvargam),
             fix_location_zero=fixed_names,
             active_corr_pairs=active_corr_pairs,
+            restricted_corr_pairs=restricted_corr_pairs,
             randdiag=bool(randdiag),
             copula=bool(copula),
             iid=bool(iid),
         )
+
+    @property
+    def rcor_pairs(self) -> tuple[tuple[int, int], ...]:
+        """Joint-correlation pairs carried by a full ``rcor`` block.
+
+        Every off-diagonal pair ``(i, j)``, ``i < j``, of the ``nrndtot`` joint
+        correlation in row-based (``vecndup``) order, less
+        :attr:`restricted_corr_pairs` (fixed at zero by the restricted
+        Cholesky, so they carry no parameter).
+        """
+        restricted = set(self.restricted_corr_pairs)
+        return tuple(
+            (i, j)
+            for i in range(self.nrndtot)
+            for j in range(i + 1, self.nrndtot)
+            if (i, j) not in restricted
+        )
+
+    def corr_block_pairs(self, n_values: int) -> tuple[tuple[int, int], ...]:
+        """Joint-correlation pairs carried by an ``rcor`` block of ``n_values``.
+
+        :attr:`rcor_pairs` (MORP, MNL, MDCEV layouts), :attr:`active_corr_pairs`
+        (MNPMixed's reduced layout) or every off-diagonal pair (a full reported
+        block); see :func:`pybhatlib.mixed._reparam.corr_block_pairs`.
+        """
+        from pybhatlib.mixed._reparam import corr_block_pairs
+
+        return corr_block_pairs(
+            n_values, self.nrndtot,
+            active_pairs=self.active_corr_pairs,
+            restricted_pairs=self.restricted_corr_pairs,
+        )
+
+
+def _correst_pairs(
+    correst, nrndcoef: int, n_extra: int, *, iid: bool
+) -> tuple[tuple[int, int], ...]:
+    """Joint pairs a ``correst`` matrix fixes at zero, ``vecndup`` order.
+
+    ``correst`` covers the whole joint correlation (``nrndcoef + n_extra``
+    dimensions: random coefficients in ``normvar``, ``logvar``, ``yjvar`` order,
+    then the kernel / ordinal errors) or, as a shorthand, only the
+    ``n_extra`` kernel / ordinal block.
+    """
+    if correst is None:
+        return ()
+    from pybhatlib.matgradient._restricted import validate_correst
+
+    nrndtot = nrndcoef + n_extra
+    arr = np.asarray(correst)
+    if arr.shape == (nrndtot, nrndtot):
+        offset, dim = 0, nrndtot
+    elif n_extra > 0 and arr.shape == (n_extra, n_extra):
+        offset, dim = nrndcoef, n_extra
+    else:
+        shapes = [(nrndtot, nrndtot)]
+        if 0 < n_extra < nrndtot:
+            shapes.append((n_extra, n_extra))
+        raise ValueError(
+            f"correst must have shape {' or '.join(str(s) for s in shapes)} "
+            "(the joint random-coefficient + kernel correlation"
+            + (", or its kernel block" if len(shapes) > 1 else "")
+            + f"), got {arr.shape}"
+        )
+    mask = validate_correst(arr, dim)
+    pairs = tuple(
+        (offset + a, offset + b)
+        for a in range(dim)
+        for b in range(a + 1, dim)
+        if not mask[a, b]
+    )
+    if iid and any(i >= nrndcoef for i, _ in pairs):
+        raise ValueError(
+            "correst cannot restrict kernel correlations with iid=True: iid "
+            "already holds the kernel errors independent"
+        )
+    return pairs
 
 
 def _indnv(needles: NDArray, haystack: NDArray) -> NDArray:

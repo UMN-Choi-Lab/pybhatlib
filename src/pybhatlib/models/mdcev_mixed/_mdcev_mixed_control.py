@@ -64,6 +64,20 @@ class MDCEVMixedControl:
         ``True`` only for legacy GAUSS likelihood comparisons. Replacing each
         underflowed density with ``1e-4`` and a zero score can outweigh valid
         draws and cause premature convergence.
+    randdiag : bool
+        If True, fix the random-coefficient correlation matrix to the identity
+        (GAUSS ``_randdiag``) instead of estimating a full correlation matrix.
+    correst : array-like (k, k) or None
+        GAUSS ``correst`` for the random-coefficient correlation matrix, with
+        ``k = len(normvar) + len(logvar) + len(yjvar)`` rows/columns in that
+        order: ``1`` estimates a correlation, ``0`` fixes it at exactly zero
+        through the restricted Cholesky (GAUSS ``restcholconst``). Restricted
+        pairs are removed from the parameter vector and reported as 0.
+        Upper-triangular (GAUSS) or symmetric; the strict upper triangle defines
+        the restriction and the diagonal must be ones. ``None`` (default)
+        restricts nothing; redundant with ``randdiag=True``. If a restriction
+        cannot be met at the estimate it is released (GAUSS clip) and a
+        ``RuntimeWarning`` is issued.
     n_rep : int
         Number of MSL replications (GAUSS ``nrep``), default 125.
     intordn1 : int
@@ -144,6 +158,7 @@ class MDCEVMixedControl:
 
     # --- MSL / reparameterization -------------------------------------------
     randdiag: bool = False
+    correst: NDArray | None = None
     n_rep: int = 125
     intordn1: int = 92
     spher: bool = False
@@ -170,3 +185,9 @@ class MDCEVMixedControl:
         from pybhatlib.mixed._draws import _validate_draw_method
 
         _validate_draw_method(self.draw_method)
+        if self.correst is not None:
+            # Format only: the shape and the iid check need the model's
+            # dimensions (MixingSpec.from_var_names, at model construction).
+            from pybhatlib.matgradient._restricted import validate_correst
+
+            validate_correst(self.correst)

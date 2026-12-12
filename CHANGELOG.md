@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **`correst` for mixed MNL, MDCEV and MNP** (`MNLMixedControl`,
+  `MDCEVMixedControl`, `MNPMixedControl`). It restricts correlations to exactly
+  zero through the GAUSS restricted Cholesky, as in mixed MORP:
+  - MNL and MDCEV: the random-coefficient correlation matrix (`k x k`, with
+    coefficients in `normvar`, `logvar`, `yjvar` order).
+  - MNP: the joint random-coefficient + differenced-kernel matrix
+    (`k + nc - 1`), or its kernel block (`nc - 1`) as a shorthand.
+  - Mixed MORP also accepts the joint random-coefficient + ordinal matrix, in
+    addition to the ordinal block.
+
+  Restricted pairs carry no parameter. They combine with the pairs that
+  `randdiag`, `iid` or `copula=False` hold fixed. The analytic gradients match
+  finite differences in every combination tested. Results report a restricted
+  pair at 0 with SE 0: MNL, MDCEV and MNP list every pair, while MORP omits it.
+  `*_ate_from_params` accepts those reported vectors and rejects a nonzero
+  value at a restricted pair.
+
 ### Changed
 - **Mixed MDCEV estimates in log space by default** (`gauss_zero_floor=False`).
   Even when a density would round to zero on the ordinary scale, its log
@@ -21,6 +39,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   current names.
 
 ### Fixed
+- **`correst` was ignored by MORP and MNP and only half-applied by mixed MORP.**
+  `MORPModel` and `MNPModel` estimated every correlation whatever `correst`
+  said (MNP, TRAVELMODE, `correst=np.eye(2)`: 5 parameters and the same LL as
+  without it). `MORPMixedModel` zeroed the masked correlations inside the kernel
+  but kept them as free parameters, with a zero score, a meaningless SE and an
+  inflated parameter count. All three now follow GAUSS `restcholconst`: a
+  restricted correlation is exactly zero through the restricted Cholesky and has
+  no parameter, the other correlations keep their parameterization, and the
+  analytic gradients chain through the restriction (GAUSS
+  `grestcholunconstcorscaled`). As in GAUSS, a restriction that cannot hold at
+  the estimate is released (clipped at `|z| = 0.98`), and a `RuntimeWarning`
+  names the pairs. `correst` is validated the same way everywhere. It must be
+  square with 0/1 entries and a diagonal of ones, and either upper-triangular
+  (GAUSS) or symmetric. Combining it with `iid=True` or `heteronly=True` is an
+  error in MORP and MNP; in the mixed models only kernel or ordinal pairs
+  cannot be restricted under `iid=True`. New helpers in `pybhatlib.matgradient`: `CorrRestriction`,
+  `validate_correst`, `restcorindx`, `restcholunconstscaled`,
+  `grestcholunconstscaled` and `grestcholunconstcorscaled`.
+- **Mixed MORP with `copula=True, iid=True` had wrong correlation gradients.**
+  The kernel overwrote the ordinal block of the joint correlation with the
+  identity. The analytic correlation gradient then disagreed with finite
+  differences (5.670443 vs 4.957564 on the review repro), and the overwritten
+  matrix could fail to be positive definite. `iid` now holds the ordinal
+  correlation parameters at zero through `MixingSpec.active_corr_pairs` (GAUSS
+  `_max_active`). The ordinal errors are independent given the random
+  coefficients, and the gradient matches finite differences.
 - **`MNPModel.predict()` / `mnp_predict` ignored mixture segments (`nseg > 1`).**
   Predictions used segment 1's coefficients and covariance only, so they did not
   match the fitted likelihood (Table 1 model (d): Σ log P(chosen) was -974.6 vs
